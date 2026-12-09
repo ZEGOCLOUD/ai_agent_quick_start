@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace 'im.zego.aiagent.express.quickstart'
+    namespace = 'im.zego.aiagent.express.quickstart'
     compileSdk 35
 
     defaultConfig {
