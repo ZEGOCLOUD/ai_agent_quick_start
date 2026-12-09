@@ -1,10 +1,12 @@
 import { get, post } from '../utils/http';
+import { createError } from '../utils/error-handler';
 import type { Response, SendAgentInstanceTTSResponse } from '../types/http';
 import config from '../config';
 
 const ActionCmd = {
   GetZegoToken: "/api/zego-token", // 获取ZEGO Token
   Start: "/api/start", // 开始
+  StartVideo: "/api/start-video",
   StartDigitalHuman: "/api/start-digital-human",
   StartLiveDigitalHuman: "/api/start-live-digital-human",
   SendAgentInstanceTTS: "/api/send-agent-instance-tts",
@@ -39,6 +41,21 @@ export function Start(roomId: string, userID: string, userStreamId: string): Pro
     "user_id": userID,
     "user_stream_id": userStreamId,
   });
+}
+
+/** 启动以用户摄像头为视觉输入的 Agent。 */
+export async function StartVideo(roomId: string, userID: string, userStreamId: string): Promise<Response> {
+  const result = await post<Response>(ActionCmd.StartVideo, {
+    room_id: roomId,
+    user_id: userID,
+    user_stream_id: userStreamId,
+  });
+
+  // HTTP 层会拒绝非零业务码，这里也拒绝缺失 code 的响应。
+  if (result.code !== 0) {
+    throw createError.business(result.message || "Invalid video call response.", { code: result.code });
+  }
+  return result;
 }
 
 /**

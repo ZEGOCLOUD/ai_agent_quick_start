@@ -1,302 +1,401 @@
-import { ref } from "vue";
-import { ExpressManager } from "../solution/ExpressManager";
+import { computed, onBeforeUnmount, ref } from "vue";
+import type { ZegoEvent, ZegoPublisherState } from "zego-express-engine-webrtc/sdk/code/zh/ZegoExpressEntity.web";
 import type ZegoLocalStream from "zego-express-engine-webrtc/sdk/code/zh/ZegoLocalStream.web";
-import type { ZegoStreamList } from "zego-express-engine-webrtc/sdk/code/zh/ZegoExpressEntity.web";
+import { GetZegoToken, Start, StartDigitalHuman, StartLiveDigitalHuman, StartVideo, Stop } from "../api/agent";
 import config from "../config";
-import { GetZegoToken, Start, StartDigitalHuman, StartLiveDigitalHuman, Stop } from "../api/agent";
-import type { ZegoRoomStateChangedReason } from "zego-express-engine-webrtc/sdk/code/zh/ZegoExpressEntity.rtm";
-import { ErrorHandler, createError } from "../utils/error-handler";
-import { logger } from "../utils/logger";
+import { ExpressManager, ZegoScenario } from "../solution/ExpressManager";
 import { AgentStatus } from "../types/enum";
+import { createError } from "../utils/error-handler";
+import { logger } from "../utils/logger";
+import { useChat } from "./useChat";
 
-export type AgentCallType = "normal" | "digitalHuman" | "liveDigitalHuman";
+export type AgentCallType = "normal" | "digitalHuman" | "liveDigitalHuman" | "video";
 
-export function useRoom() {
-  const zg = ExpressManager.getInstance();
-  const zegoLocalStream = ref<ZegoLocalStream | null>();
-  const isLogin = ref(false);
-  const permissionValid = ref(false);
-  const agentInstanceStatus = ref<AgentStatus>(AgentStatus.IDLE);
-  let currentSeqId = -1;
-  let currentToken = "";
-  async function initSDK() {
-    return zg.initSDK(config.zego.appId, config.zego.server);
+export type RoomIds = {
+  roomId: string;
+  userId: string;
+  userName: string;
+  userStreamId: string;
+};
+
+type Playback = {
+  id: string;
+  view?: ReturnType<ExpressManager["createRemoteStreamView"]>;
+};
+
+type Session = {
+  type: AgentCallType;
+  ids: RoomIds;
+  manager: ExpressManager;
+  lifetime: AbortController;
+  availableStreams: Set<string>;
+  openCameras: Set<string>;
+  localStream?: ZegoLocalStream;
+  joinRequested: boolean;
+  joined: boolean;
+  publishing: boolean;
+  agentInstanceId?: string;
+  agentStreamId?: string;
+  playback?: Playback;
+  unsubscribe?: () => void;
+};
+
+function startAgent(type: AgentCallType, { roomId, userId, userStreamId }: RoomIds) {
+  if (type === "liveDigitalHuman") return StartLiveDigitalHuman({ roomId });
+  const start = { normal: Start, digitalHuman: StartDigitalHuman, video: StartVideo }[type];
+  return start(roomId, userId, userStreamId);
+}
+
+async function stopAgent(instanceId: string) {
+  try {
+    await Stop(instanceId);
+  } catch (error) {
+    logger.error("ROOM", "Could not stop Agent", { instanceId, error });
   }
+}
 
-  async function getToken(userID: string) {
-    try {
-      const { token } = await GetZegoToken({ userId: userID });
-      if (!token) {
-        throw createError.api("获取 token 失败", { canRetry: true });
+function stopTracks(stream: ZegoLocalStream) {
+  stream.getTracks().forEach((track) => track.stop());
+}
+
+export function useRoom(onDisconnect: (message: string) => void) {
+  const legacyManager = ExpressManager.getInstance();
+  const agentStatus = ref(AgentStatus.IDLE);
+  const agentUserId = ref("");
+  const agentInstanceId = ref("");
+  const currentCallType = ref<AgentCallType>();
+  const connecting = ref(false);
+  const closing = ref(false);
+  const isLogin = computed(() => currentCallType.value !== undefined && !connecting.value);
+  const micOn = ref(true);
+  const cameraOn = ref(true);
+  const cameraBusy = ref(false);
+  const cameraIds = ref<string[]>([]);
+  const cameraCount = computed(() => cameraIds.value.length);
+  const { messages, clearMessages, setupEventListeners } = useChat();
+  let active: Session | undefined;
+
+  async function close(waitForAgent = true) {
+    const session = active;
+    if (!session) return;
+    active = undefined;
+    closing.value = true;
+    session.lifetime.abort();
+    const { manager, ids, playback, localStream } = session;
+    const stop = session.agentInstanceId ? stopAgent(session.agentInstanceId) : undefined;
+    if (session.type !== "video" && waitForAgent) await stop;
+
+    const release = async (action: () => void | Promise<void>) => {
+      try {
+        await action();
+      } catch (error) {
+        logger.warn("ROOM", "Could not release an RTC resource", { roomId: ids.roomId, error });
       }
-      currentToken = token;
-      logger.info('ROOM', 'Token 获取成功', { userID });
-    } catch (error) {
-      logger.error('ROOM', '获取 Token 失败', { userID, error });
-      throw ErrorHandler.handle(error, 'useRoom.getToken');
-    }
-  }
-
-  async function loginRoom(
-    type: AgentCallType,
-    roomId: string,
-    userID: string,
-    userName: string,
-    userStreamId: string
-  ) {
-    logger.info('ROOM', '开始登录房间', { type, roomId, userID });
-
-    const login = await zg.loginRoom(roomId, currentToken, {
-      userID,
-      userName,
-    });
-
-    if (!login) {
-      throw createError.sdk("登录RTC房间失败", { canRetry: true });
-    }
-
-    isLogin.value = true;
-    logger.info('ROOM', 'RTC房间登录成功', { roomId, userID });
-
-    if (type !== "liveDigitalHuman") {
-      await startPublishingStream(userStreamId);
-    }
-
-    try {
-      let res;
-      if (type === "digitalHuman") {
-        res = await createDigitalHuman(roomId, userID, userStreamId);
-        logger.info('ROOM', '数字人创建成功', { roomId, userID });
-      } else if (type === "liveDigitalHuman") {
-        res = await createLiveDigitalHuman(roomId);
-        logger.info('ROOM', '播报数字人创建成功', {
-          roomId,
-          agentInstanceId: res.agent_instance_id,
-          agentStreamId: res.agent_stream_id,
-          agentUserId: res.agent_user_id,
-        });
-      } else {
-        res = await Start(roomId, userID, userStreamId);
-        logger.info('ROOM', 'AI Agent 启动成功', { roomId, userID });
-      }
-      return res;
-    } catch (error: any) {
-      logger.error('ROOM', 'AI Agent 服务启动失败', { type, error });
-      throw createError.business("并发已满，语音互动启动失败", {
-        canRetry: true,
-        context: { type, roomId, userID }
+    };
+    if (session.unsubscribe) await release(session.unsubscribe);
+    if (playback) await release(() => manager.stopPlayingStream(playback.id));
+    if (session.publishing) await release(() => manager.stopPublishingStream(ids.userStreamId));
+    if (localStream) {
+      await release(async () => {
+        try {
+          await manager.destroyLocalStream(localStream);
+        } catch (error) {
+          stopTracks(localStream);
+          throw error;
+        }
       });
     }
+    if (session.joinRequested) await release(() => manager.logoutRoom());
+    if (session.type === "video") await release(() => manager.destroyed());
+
+    currentCallType.value = undefined;
+    connecting.value = false;
+    agentInstanceId.value = "";
+    agentUserId.value = "";
+    clearMessages();
+    closing.value = false;
   }
 
-  async function createDigitalHuman(
-    roomId: string,
-    userID: string,
-    userStreamId: string
-  ) {
-    logger.info('ROOM', '启动数字人服务', { roomId, userID, userStreamId });
-    return await StartDigitalHuman(roomId, userID, userStreamId);
-  }
-
-  async function createLiveDigitalHuman(roomId: string) {
-    logger.info('ROOM', '启动播报数字人服务', { roomId });
-    return await StartLiveDigitalHuman({ roomId });
-  }
-
-  async function startPublishingStream(
-    localStreamId: string
-  ) {
+  async function playRemote(session: Session, id: string) {
+    if (active !== session || session.playback?.id === id) return;
+    const { manager } = session;
+    if (session.playback) manager.stopPlayingStream(session.playback.id);
+    const playback: Playback = { id };
+    session.playback = playback;
     try {
-      const localStream = await zg.createAudioStream();
-      zegoLocalStream.value = localStream;
-      logger.info('STREAM', '音频流创建成功', { localStreamId });
-
-      // 开始推流
-      await zg.startPublishingStream(localStreamId, localStream);
-      logger.info('STREAM', '开始推流成功', { localStreamId });
+      const stream = await manager.startPlayingStream(id, session.type === "video" ? { video: false } : undefined);
+      if (active !== session || session.playback !== playback) return;
+      const view = manager.createRemoteStreamView(stream);
+      playback.view = view;
+      view?.playAudio();
+      if (session.type !== "video" && session.openCameras.has(id)) {
+        view?.playVideo("remoteSteamView");
+      }
     } catch (error) {
-      logger.error('STREAM', '推流失败', { localStreamId, error });
-      throw ErrorHandler.handle(error, 'useRoom.startPublishingStream');
+      if (active !== session || session.playback !== playback) return;
+      // Keep ownership so closing this call can still stop a partially started player.
+      logger.error("ROOM", "Could not play Agent stream", { id, error });
     }
   }
-  let remoteView:any = null;
-  /**
-   * 设置事件监听
-   */
-  function setupEventListeners() {
-    // 流更新监听
-    zg.on(
-      "roomStreamUpdate",
-      async (
-        roomID: string,
-        updateType: "DELETE" | "ADD",
-        streamList: ZegoStreamList[]
-      ) => {
-        logger.webrtc('roomStreamUpdate', { roomID, updateType, streamCount: streamList.length });
 
-        if (updateType === "ADD" && streamList.length > 0) {
-          try {
-            for (const stream of streamList) {
-              // 这里调用拉取流的方法，假设方法名为 startPlayingStream
-              const mediaStream = await zg.startPlayingStream(stream.streamID);
-              remoteView = await zg.createRemoteStreamView(mediaStream);
-              if (remoteView) {
-                logger.webrtc('remoteView playAudio', { streamID: stream.streamID });
-                remoteView.playAudio();
-              }
-              logger.info('STREAM', '成功拉取远程流', { streamID: stream.streamID });
-              break;
-            }
-          } catch (error) {
-            logger.error('STREAM', '拉取远程流失败', { error });
-            ErrorHandler.handle(error, 'useRoom.roomStreamUpdate');
-          }
-        }
-      }
-    );
-    // 拉流摄像头状态回调，所拉流的摄像头状态 'OPEN'表示开启 'MUTE'表示关闭
-    zg.on(
-      "remoteCameraStatusUpdate",
-      (
-        streamID: string, status: 'OPEN' | 'MUTE'
-      ) => {
-        logger.webrtc('remoteCameraStatusUpdate', { streamID, status });
+  function playVideoAgent(session: Session) {
+    const id = session.agentStreamId;
+    if (id && session.availableStreams.has(id)) void playRemote(session, id);
+  }
 
-        if(status === 'OPEN'){
-          if (remoteView) {
-            logger.webrtc('remoteView playVideo', { streamID });
-            remoteView?.playVideo("remoteSteamView");
-          }
-        }
-      }
-    );
-    zg.on(
-      "roomStateChanged",
-      (
-        roomID: string,
-        state: ZegoRoomStateChangedReason,
-        errorCode: number,
-        extendedData: string
-      ) => {
-        logger.webrtc('roomStateChanged', { roomID, state, errorCode, extendedData });
-
-        if (state === "KICKOUT") {
-          const kickoutError = createError.business("您已在其他设备登录", {
-            code: 'ROOM_KICKOUT',
-            severity: 'high'
-          });
-          ErrorHandler.handle(kickoutError, 'useRoom.roomStateChanged');
-          destroy();
-          isLogin.value = false;
-        }
-      }
-    );
-    zg!.on("recvExperimentalAPI", (result: Record<string, any>) => {
-      const { method, content } = result;
-      if (method === "onRecvRoomChannelMessage") {
-        console.log("onRecvRoomChannelMessage:", JSON.stringify(content));
-        console.log("onRecvRoomChannelMessage msgContent:", JSON.stringify(JSON.parse(content.msgContent)));
-        try {
-          const recvMsg = JSON.parse(content.msgContent);
-          console.log("onRecvRoomChannelMessage recvMsg:", JSON.stringify(recvMsg));
-          handleRoomCommandMessage(recvMsg);
-        } catch (error) {
-          console.error("解析消息失败:", error);
-        }
-      }
+  function listen(session: Session) {
+    const { manager, ids, type } = session;
+    const engine = manager.getExpress();
+    if (!engine) throw new Error("Express SDK is not initialized.");
+    const isActive = () => active === session;
+    const subscriptions: Array<() => void> = [];
+    session.unsubscribe = () => subscriptions.forEach((unsubscribe) => unsubscribe());
+    function on<K extends keyof ZegoEvent>(event: K, callback: ZegoEvent[K]) {
+      engine!.on(event, callback);
+      subscriptions.push(() => engine!.off(event, callback));
+    }
+    function disconnect(message: string) {
+      if (!isActive()) return;
+      void close(false).then(() => onDisconnect(message));
+    }
+    if (type === "video") {
+      on("roomStateUpdate", (roomId, state) => {
+        if (roomId === ids.roomId && session.joined && state === "DISCONNECTED") disconnect("Connection lost.");
+      });
+    }
+    on("roomStateChanged", (roomId, state) => {
+      if (roomId === ids.roomId && state === "KICKOUT") disconnect("您已在其他设备登录");
     });
-    zg!.callExperimentalAPI({ method: "onRecvRoomChannelMessage", params: {} });
-  }
-
-  function handleRoomCommandMessage(recvMsg: any) {
-    const { Cmd, SeqId, Data, Round, TimestampMs } = recvMsg;
-
-    switch (Cmd) {
-      // 交互状态
-      case 6:
-        if (currentSeqId < SeqId) {
-          agentInstanceStatus.value = Data.Status;
-          currentSeqId = SeqId;
-        }
-        break;
-
-      default:
-        // 自定义处理相应的 Cmd
-        console.warn("Unhandled command", Cmd, SeqId, Data, Round, TimestampMs);
-    }
-  }
-
-  async function destroy() {
-    if (zegoLocalStream.value) {
-      zg.destroyLocalStream(zegoLocalStream.value);
-      zegoLocalStream.value = null;
-    }
-    await zg.logoutRoom();
-  }
-  /*
-   * 退出房间
-   */
-  async function logoutRoom(agentInstanceId: string) {
-    try {
-      logger.info('ROOM', '开始退出房间', { agentInstanceId });
-
-      if (isLogin.value && agentInstanceId) {
-        await Stop(agentInstanceId);
-        logger.info('ROOM', 'AI Agent 服务停止成功');
-      }
-
-      await destroy();
-      isLogin.value = false;
-
-      logger.info('ROOM', '退出房间成功');
-    } catch (error) {
-      logger.error('ROOM', '退出房间失败', { agentInstanceId, error });
-      // 退出房间的错误不阻断操作，只记录日志
-      ErrorHandler.updateConfig({ showNotification: false });
-      ErrorHandler.handle(error, 'useRoom.logoutRoom');
-      ErrorHandler.updateConfig({ showNotification: true });
-
-      // 确保状态重置
-      isLogin.value = false;
-    }
-  }
-
-  // 检查设备权限
-  async function checkPermission() {
-    try {
-      const { webRTC, microphone } = await zg.checkSystemRequirements();
-      logger.info('PERMISSION', '设备权限检查', { webRTC, microphone });
-
-      if (!webRTC || !microphone) {
-        const permissionError = createError.permission(
-          "系统要求不满足，请检查您的浏览器和麦克风设置",
-          { context: { webRTC, microphone } }
-        );
-        ErrorHandler.handle(permissionError, 'useRoom.checkPermission');
-        permissionValid.value = false;
+    on("roomStreamUpdate", (roomId, updateType, streams) => {
+      if (!isActive() || roomId !== ids.roomId) return;
+      // The existing modes play the first announced stream as before.
+      if (type !== "video") {
+        if (updateType === "ADD" && streams[0]) void playRemote(session, streams[0].streamID);
         return;
       }
+      for (const { streamID } of streams) {
+        if (updateType === "ADD") {
+          session.availableStreams.add(streamID);
+        } else {
+          session.availableStreams.delete(streamID);
+          session.openCameras.delete(streamID);
+          if (session.playback?.id === streamID) {
+            session.playback = undefined;
+            manager.stopPlayingStream(streamID);
+          }
+        }
+      }
+      playVideoAgent(session);
+    });
+    if (type !== "video") {
+      on("remoteCameraStatusUpdate", (id, state) => {
+        if (!isActive()) return;
+        if (state === "OPEN") {
+          session.openCameras.add(id);
+          if (session.playback?.id === id) session.playback.view?.playVideo("remoteSteamView");
+        } else {
+          session.openCameras.delete(id);
+        }
+      });
+    }
+    subscriptions.push(setupEventListeners(engine, isActive, (status) => { agentStatus.value = status; }));
+  }
 
-      permissionValid.value = true;
-      logger.info('PERMISSION', '设备权限检查通过');
+  async function capture(session: Session) {
+    const video = session.type === "video";
+    let stream: ZegoLocalStream;
+    try {
+      stream = await (video ? session.manager.createLocalStream(true) : session.manager.createAudioStream());
     } catch (error) {
-      logger.error('PERMISSION', '设备权限检查失败', { error });
-      ErrorHandler.handle(error, 'useRoom.checkPermission');
-      permissionValid.value = false;
+      if (!video) throw error;
+      logger.warn("ROOM", "Could not capture camera and microphone", { error });
+      throw new Error("Unable to access the camera and microphone. Check your permissions and devices.");
+    }
+    if (active !== session) {
+      stopTracks(stream);
+      return;
+    }
+
+    session.localStream = stream;
+    if (video) {
+      if (!stream.getAudioTracks().length || !stream.getVideoTracks().length) {
+        throw new Error("Video calls require a working camera and microphone.");
+      }
+      void session.manager.getExpress()?.getCameras().then((cameras) => {
+        if (active === session) {
+          cameraIds.value = [...new Set(cameras.map(({ deviceID }) => deviceID).filter(Boolean))];
+        }
+      }).catch((error) => logger.warn("ROOM", "Could not list cameras", { error }));
+    }
+    return stream;
+  }
+
+  function publish(session: Session, stream: ZegoLocalStream) {
+    const { manager, ids, lifetime } = session;
+    const startPublishing = () => {
+      session.publishing = manager.startPublishingStream(ids.userStreamId, stream);
+      return session.publishing;
+    };
+    if (session.type !== "video") return Promise.resolve(startPublishing());
+    const engine = manager.getExpress();
+    if (!engine) throw new Error("Express SDK is not initialized.");
+    return new Promise<void>((resolve, reject) => {
+      const signal = lifetime.signal;
+      function finish(error?: unknown) {
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", onAbort);
+        engine!.off("publisherStateUpdate", onPublisherState);
+        if (error) reject(error);
+        else resolve();
+      }
+      function onAbort() {
+        finish(new Error("Call cancelled."));
+      }
+      function onPublisherState({ streamID, state, errorCode }: ZegoPublisherState) {
+        if (streamID !== ids.userStreamId) return;
+        if (state === "PUBLISHING") finish();
+        else if (state === "NO_PUBLISH" && errorCode) {
+          finish(new Error(`Could not publish the local stream (${errorCode}).`));
+        }
+      }
+      const timeout = setTimeout(() => finish(new Error("Publishing the local stream timed out.")), 15000);
+      signal.addEventListener("abort", onAbort, { once: true });
+      engine.on("publisherStateUpdate", onPublisherState);
+      try {
+        if (!startPublishing()) finish(new Error("Could not publish the local stream."));
+      } catch (error) {
+        finish(error);
+      }
+    });
+  }
+
+  async function start(type: AgentCallType, ids: RoomIds) {
+    if (active || closing.value) return;
+    const video = type === "video";
+    if (video && !navigator.mediaDevices?.getUserMedia) {
+      throw new Error("Video calls require camera and microphone access over HTTPS or localhost.");
+    }
+
+    const manager = video ? ExpressManager.createSession() : legacyManager;
+    const session: Session = {
+      type, ids, manager, lifetime: new AbortController(),
+      availableStreams: new Set(), openCameras: new Set(),
+      joinRequested: false, joined: false, publishing: false,
+    };
+    active = session;
+    currentCallType.value = type;
+    connecting.value = true;
+    agentStatus.value = AgentStatus.IDLE;
+    micOn.value = true;
+    cameraOn.value = true;
+    cameraBusy.value = false;
+    cameraIds.value = [];
+
+    try {
+      if (!manager.getExpress()) {
+        await manager.initSDK(config.zego.appId, config.zego.server, video ? ZegoScenario.StandardVideoCall : undefined);
+      }
+      if (active !== session) return;
+      listen(session);
+
+      // Video requests both permissions together when the user starts the call.
+      let stream = video ? await capture(session) : undefined;
+      if (active !== session) return;
+      const { token } = await GetZegoToken({ userId: ids.userId });
+      if (active !== session) return;
+      if (!token) throw createError.api("获取 token 失败", { canRetry: true });
+
+      session.joinRequested = true;
+      const login = await manager.loginRoom(ids.roomId, token, {
+        userID: ids.userId,
+        userName: ids.userName,
+      });
+      if (active !== session) return;
+      if (!login) throw new Error("Could not join the call room.");
+      session.joined = true;
+
+      if (!video && type !== "liveDigitalHuman") stream = await capture(session);
+      if (active !== session) return;
+      if (stream) await publish(session, stream);
+      if (active !== session) return;
+      // Let an in-flight start finish so a late Agent can be stopped by its own ID.
+      const result = await startAgent(type, session.ids).catch((error: unknown) => {
+        if (video) throw error;
+        logger.error("ROOM", "AI Agent 服务启动失败", { type, error });
+        throw createError.business("并发已满，语音互动启动失败", { canRetry: true });
+      });
+      if (active !== session) {
+        if (result.agent_instance_id) void stopAgent(result.agent_instance_id);
+        return;
+      }
+      session.agentInstanceId = result.agent_instance_id;
+      session.agentStreamId = result.agent_stream_id;
+      agentInstanceId.value = result.agent_instance_id || "";
+      agentUserId.value = result.agent_user_id || "";
+      if (video) playVideoAgent(session);
+      connecting.value = false;
+    } catch (error) {
+      if (active !== session) return;
+      await close();
+      throw error;
     }
   }
 
+  function attachVideoPreview(view: HTMLElement) {
+    if (active?.type === "video") {
+      active.localStream?.playVideo(view, { objectFit: "contain", enableAutoplayDialog: false });
+    }
+  }
+
+  function toggleMic() {
+    const session = active;
+    if (!session?.localStream) return;
+    if (!session.manager.getExpress()?.mutePublishStreamAudio(session.localStream, micOn.value)) {
+      throw new Error("Could not change the microphone setting.");
+    }
+    micOn.value = !micOn.value;
+  }
+
+  async function changeCamera(action: (session: Session, stream: ZegoLocalStream) => Promise<void>) {
+    const session = active;
+    if (session?.type !== "video" || !session.localStream || cameraBusy.value) return;
+    const stream = session.localStream;
+    cameraBusy.value = true;
+    try {
+      await action(session, stream);
+    } finally {
+      if (active === session) cameraBusy.value = false;
+      else stopTracks(stream);
+    }
+  }
+
+  function toggleCamera() {
+    return changeCamera(async (session, stream) => {
+      const enable = !cameraOn.value;
+      if (!await session.manager.getExpress()?.enableVideoCaptureDevice(stream, enable)) {
+        throw new Error("Could not change the camera setting.");
+      }
+      if (active === session) cameraOn.value = enable;
+    });
+  }
+
+  function switchCamera() {
+    return changeCamera(async (session, stream) => {
+      const devices = cameraIds.value;
+      if (!cameraOn.value || devices.length < 2) return;
+      const currentId = stream.videoDeviceId || stream.getVideoTracks()[0]?.getSettings().deviceId || "";
+      const nextId = devices[(devices.indexOf(currentId) + 1) % devices.length];
+      const result = await session.manager.getExpress()?.useVideoDevice(stream, nextId);
+      if (!result || result.errorCode !== 0) throw new Error("Could not switch cameras.");
+    });
+  }
+
+  onBeforeUnmount(() => { void close(); });
   return {
-    zg,
-    isLogin,
-    zegoLocalStream,
-    agentInstanceStatus,
-    initSDK,
-    checkPermission,
-    startPublishingStream,
-    setupEventListeners,
-    loginRoom,
-    logoutRoom,
-    getToken,
+    agentInstanceId, agentStatus, agentUserId, cameraBusy, cameraCount, cameraOn,
+    closing, connecting, currentCallType, isLogin, messages, micOn, attachVideoPreview, close, start,
+    switchCamera, toggleCamera, toggleMic,
   };
 }
+
+export type Room = ReturnType<typeof useRoom>;

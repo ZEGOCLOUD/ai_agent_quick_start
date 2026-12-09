@@ -1,12 +1,12 @@
 <template>
   <div class="container">
     <!-- 语音聊天区域 -->
-    <div class="voice-chat-section">
+    <div class="voice-chat-section" :class="{ 'video-chat-active': videoActive }">
       <div class="header">Chat</div>
 
       <!-- 房间信息区域 -->
       <div class="room-info">
-        <div class="room-name">RoomId：{{ roomId }}</div>
+        <div class="room-name">RoomId：{{ callIds.roomId }}</div>
 
         <!-- 用户信息展示区 -->
         <div class="user-info-container">
@@ -15,7 +15,7 @@
               <div class="info-title">用户信息</div>
               <div class="info-content">
                 <div class="info-item">
-                  <span class="value">UserId: {{ userId }}</span>
+                  <span class="value">UserId: {{ callIds.userId }}</span>
                 </div>
               </div>
             </div>
@@ -25,7 +25,8 @@
           <div class="controls-container">
             <el-button
               v-if="!isLogin"
-              :loading="loading"
+              :loading="entryLoading && currentCallType === 'normal'"
+              :disabled="entryLoading"
               type="primary"
               class="login-btn"
               @click="handleLogin('normal')"
@@ -34,7 +35,8 @@
             </el-button>
             <el-button
               v-if="!isLogin"
-              :loading="digitalHumanLoading"
+              :loading="entryLoading && currentCallType === 'digitalHuman'"
+              :disabled="entryLoading"
               type="primary"
               class="login-btn"
               @click="handleLogin('digitalHuman')">
@@ -42,25 +44,36 @@
             </el-button>
             <el-button
               v-if="!isLogin"
-              :loading="liveDigitalHumanLoading"
+              :loading="entryLoading && currentCallType === 'liveDigitalHuman'"
+              :disabled="entryLoading"
               type="primary"
               class="login-btn"
               @click="handleLogin('liveDigitalHuman')">
               Start Live Digital Human
             </el-button>
             <el-button
+              v-if="!isLogin"
+              :loading="videoConnecting"
+              :disabled="entryLoading"
+              type="primary"
+              class="login-btn"
+              @click="handleLogin('video')"
+            >
+              Start Video Call
+            </el-button>
+            <el-button
               v-else
               type="danger"
-              :loading="loading"
               class="logout-btn"
+              :loading="closing"
               @click="handleLogout"
             >
-              LogoutRoom
+              {{ videoActive ? 'End Call' : 'LogoutRoom' }}
             </el-button>
           </div>
         </div>
 
-        <div class="note">
+        <div v-if="!videoActive" class="note">
           注意: <br />
           1.同一个 AppID 内，需保证“userlD”全局唯一，否则会互踢。<br />
           2.请先在服务端创建对应的智能体，并在Call时同步创建智能体实例
@@ -88,23 +101,24 @@
           </el-button>
         </div>
       </div>
-      <div class="room-container">
+      <div class="room-container" :class="{ 'video-room': videoActive }">
         <div class="stream-container">
           <!-- Agent 状态展示 -->
-          <div v-if="isLogin" class="agent-status">
+          <div v-if="isLogin && !videoActive" class="agent-status">
             <p v-show="status === AgentStatus.IDLE">空闲中...</p>
             <p v-show="status === AgentStatus.Listening">正在听...</p>
             <p v-show="status === AgentStatus.Thinking">正在想...</p>
             <p v-show="status === AgentStatus.Speaking">正在说...</p>
           </div>
-          <RemoteSteamView />
+          <VideoCall v-if="videoActive" :ids="callIds" :room="room" @close="handleLogout" />
+          <RemoteSteamView v-else />
         </div>
         <!-- 聊天组件区域 -->
         <div class="chat-container">
           <el-collapse v-model="activeCollapse">
             <el-collapse-item title="聊天区域" name="chat">
               <div class="chat-section">
-                <ChatMessage :messages="messages" />
+                <ChatMessage :messages="messages" :video-mode="videoActive" />
               </div>
             </el-collapse-item>
           </el-collapse>
@@ -115,195 +129,91 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, ref } from "vue";
+import { ElMessage } from "element-plus";
 import ChatMessage from "./ChatMessage.vue";
 import RemoteSteamView from "./RemoteSteamView.vue";
-import { useChat } from "../hooks/useChat";
-import { useRoom, type AgentCallType } from "../hooks/useRoom";
+import VideoCall from "./VideoCall.vue";
+import { useRoom, type AgentCallType, type RoomIds } from "../hooks/useRoom";
 import { SendAgentInstanceTTS } from "../api/agent";
-import { ErrorHandler } from "../utils/error-handler";
+import { AppError, ErrorHandler } from "../utils/error-handler";
 import { logger } from "../utils/logger";
 import { AgentStatus } from "../types/enum";
 
-const {
-  zg,
-  isLogin,
-  agentInstanceStatus: status,
-  initSDK,
-  checkPermission,
-  setupEventListeners,
-  loginRoom,
-  logoutRoom,
-  getToken
-} = useRoom();
-const {
-  messages,
-  setupEventListeners: setupChatEventListeners,
-  clearMessages,
-} = useChat(zg);
-// 用户信息
-function randomId(prefix: string) {
-  return prefix + Math.random().toString(36).substring(2, 10);
+function createRoomIds(): RoomIds {
+  const randomId = (prefix: string) => prefix + Math.random().toString(36).substring(2, 10);
+  return {
+    roomId: randomId("room_"),
+    userId: randomId("user_"),
+    userName: randomId("user_name_"),
+    userStreamId: randomId("stream_user_"),
+  };
 }
 
-const roomId = ref(randomId("room_"));
-const userId = ref(randomId("user_"));
-const userName = ref(randomId("user_name_"));
-const userStreamId = ref(randomId("stream_user_"));
-
-
-
-// 状态管理
-const loading = ref(false);
-const digitalHumanLoading = ref(false);
-const liveDigitalHumanLoading = ref(false);
+const legacyIds = createRoomIds();
+const callIds = ref(legacyIds);
 const ttsSending = ref(false);
 const ttsText = ref("");
 const activeCollapse = ref(["chat"]);
-const isDigitalHuman = ref(false);
-const currentCallType = ref<AgentCallType | "">("");
-let agentInstanceId = ref("");
+const room = useRoom((message) => {
+  resetCallView();
+  ElMessage.error({ message, showClose: true });
+});
+const {
+  agentInstanceId, agentStatus: status, closing, connecting: entryLoading,
+  currentCallType, isLogin, messages, start, close,
+} = room;
+const videoConnecting = computed(() => entryLoading.value && currentCallType.value === "video");
+const videoActive = computed(() => isLogin.value && currentCallType.value === "video");
 
-function setLoginLoading(type: AgentCallType, value: boolean) {
-  if (type === "normal") {
-    loading.value = value;
-  } else if (type === "digitalHuman") {
-    digitalHumanLoading.value = value;
-  } else {
-    liveDigitalHumanLoading.value = value;
+async function handleLogin(type: AgentCallType) {
+  if (currentCallType.value) return;
+  const ids = type === "video" ? createRoomIds() : legacyIds;
+  callIds.value = ids;
+  try {
+    await start(type, ids);
+  } catch (error) {
+    logger.userAction('用户登录失败', { type, roomId: ids.roomId, error });
+    resetCallView();
+    if (type === "video") {
+      const detail = error instanceof Error ? error.message : "Could not start the video call.";
+      const message = error instanceof AppError && error.code !== undefined ? `${detail} (${error.code})` : detail;
+      ElMessage.error({ message, showClose: true });
+    } else {
+      ErrorHandler.handle(error, 'Chat.handleLogin');
+    }
   }
 }
 
-// 处理登录房间
-const handleLogin = async (type: AgentCallType) => {
-  try {
-    setLoginLoading(type, true);
+function resetCallView() {
+  callIds.value = legacyIds;
+  ttsText.value = "";
+  ttsSending.value = false;
+}
 
-    logger.userAction('用户开始登录', { type, roomId: roomId.value, userId: userId.value });
+async function handleLogout() {
+  if (closing.value) return;
+  await close();
+  resetCallView();
+}
 
-    const res = await loginRoom(
-      type,
-      roomId.value,
-      userId.value,
-      userName.value,
-      userStreamId.value,
-    );
-
-    logger.userAction('用户登录成功', {
-      type,
-      roomId: roomId.value,
-      userId: userId.value,
-      agentInstanceId: res.agent_instance_id
-    });
-
-    isDigitalHuman.value = type === "digitalHuman";
-    currentCallType.value = type;
-    agentInstanceId.value = res.agent_instance_id || "";
-  } catch (error) {
-    logger.userAction('用户登录失败', { type, roomId: roomId.value, userId: userId.value, error });
-    ErrorHandler.handle(error, 'Chat.handleLogin');
-  } finally {
-    setLoginLoading(type, false);
-  }
-};
-
-// 处理退出房间
-const handleLogout = async () => {
-  try {
-    loading.value = true;
-    isDigitalHuman.value = false;
-    currentCallType.value = "";
-    ttsText.value = "";
-
-    logger.userAction('用户开始退出房间', {
-      roomId: roomId.value,
-      userId: userId.value,
-      agentInstanceId: agentInstanceId.value
-    });
-
-    await logoutRoom(agentInstanceId.value);
-
-    logger.userAction('用户退出房间成功', {
-      roomId: roomId.value,
-      userId: userId.value
-    });
-  } catch (error) {
-    logger.userAction('用户退出房间失败', {
-      roomId: roomId.value,
-      userId: userId.value,
-      error
-    });
-    ErrorHandler.handle(error, 'Chat.handleLogout');
-  } finally {
-    clearMessages();
-    loading.value = false;
-  }
-};
-
-const handleSendTTS = async () => {
+async function handleSendTTS() {
   const text = ttsText.value.trim();
-  if (!text || !agentInstanceId.value) {
-    return;
-  }
+  const instanceId = agentInstanceId.value;
+  if (!text || !instanceId || ttsSending.value) return;
 
   try {
     ttsSending.value = true;
-    logger.userAction('用户发送播报数字人 TTS', {
-      roomId: roomId.value,
-      agentInstanceId: agentInstanceId.value,
-      textLength: text.length,
-    });
-
-    const result = await SendAgentInstanceTTS({
-      agentInstanceId: agentInstanceId.value,
-      text,
-    });
-
+    const result = await SendAgentInstanceTTS({ agentInstanceId: instanceId, text });
+    if (agentInstanceId.value !== instanceId) return;
     ttsText.value = "";
-    logger.userAction('播报数字人 TTS 发送成功', {
-      roomId: roomId.value,
-      agentInstanceId: agentInstanceId.value,
-      requestId: result.request_id,
-      round: result.round,
-    });
+    logger.userAction('播报数字人 TTS 发送成功', { agentInstanceId: instanceId, requestId: result.request_id, round: result.round });
   } catch (error) {
-    logger.userAction('播报数字人 TTS 发送失败', {
-      roomId: roomId.value,
-      agentInstanceId: agentInstanceId.value,
-      error,
-    });
-    ErrorHandler.handle(error, 'Chat.handleSendTTS');
+    if (agentInstanceId.value === instanceId) ErrorHandler.handle(error, 'Chat.handleSendTTS');
   } finally {
-    ttsSending.value = false;
+    if (agentInstanceId.value === instanceId) ttsSending.value = false;
   }
-};
-
-onMounted(async () => {
-  try {
-    logger.info('COMPONENT', 'Chat 组件初始化开始', {
-      roomId: roomId.value,
-      userId: userId.value
-    });
-
-    await initSDK();
-    setupEventListeners();
-    setupChatEventListeners();
-    checkPermission();
-    await getToken(userId.value);
-
-    logger.info('COMPONENT', 'Chat 组件初始化完成', {
-      roomId: roomId.value,
-      userId: userId.value
-    });
-  } catch (error) {
-    logger.error('COMPONENT', 'Chat 组件初始化失败', {
-      roomId: roomId.value,
-      userId: userId.value,
-      error
-    });
-    ErrorHandler.handle(error, 'Chat.onMounted');
-  }
-});
+}
 </script>
 
 <style scoped>
@@ -325,6 +235,47 @@ onMounted(async () => {
   border-radius: 16px;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
   overflow: hidden;
+}
+
+.video-chat-active {
+  overflow-y: auto;
+  background: #f6f8fc;
+  font-family: system-ui, sans-serif;
+}
+
+.video-chat-active > .header {
+  color: #18243a;
+  background: white;
+  border-bottom: 1px solid #e4eaf3;
+}
+
+.video-chat-active .room-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 20px;
+}
+
+.video-chat-active .room-name {
+  margin: 0;
+  color: #52647c;
+  font: 12px/1.4 ui-monospace, monospace;
+}
+
+.video-chat-active .user-info-container { margin: 0; }
+.video-chat-active .user-info { display: none; }
+
+.video-chat-active .logout-btn {
+  width: auto;
+  height: 38px;
+  padding: 0 17px;
+  border-radius: 10px;
+  --el-button-bg-color: #c53049;
+  --el-button-border-color: #c53049;
+  --el-button-hover-bg-color: #a8233b;
+  --el-button-hover-border-color: #a8233b;
 }
 
 .header {
@@ -410,15 +361,18 @@ onMounted(async () => {
 
 .controls-container {
   display: flex;
+  align-items: center;
   justify-content: center;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.login-btn,
+.controls-container .login-btn,
 .logout-btn {
   height: 36px;
-  min-width: 120px;
+  width: min(240px, 100%);
+  margin: 0;
+  padding-inline: 0;
+  white-space: nowrap;
 }
 
 .note {
@@ -466,6 +420,45 @@ onMounted(async () => {
   height: calc(100vh - 500px);
   overflow: hidden;
 }
+
+.video-room {
+  display: grid;
+  grid-template-columns: minmax(0, 260px) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  padding: 0 20px 20px;
+}
+
+.video-room .stream-container,
+.video-room .chat-container {
+  min-width: 0;
+  padding: 0;
+}
+
+.video-room .chat-container {
+  padding: 0 14px;
+  border: 1px solid #e1e8f2;
+  border-radius: 16px;
+  background: white;
+  box-shadow: 0 2px 12px #2337580a;
+}
+
+.video-room :deep(.el-collapse) { border: 0; }
+.video-room :deep(.el-collapse-item__header) { color: #18243a; font-weight: 650; }
+.video-room :deep(.el-collapse-item__wrap) { border-bottom: 0; }
+.video-room :deep(.el-collapse-item__content) { padding-bottom: 0; }
+
+.video-room .chat-section {
+  height: clamp(260px, calc(100dvh - 220px), 560px);
+  border-top: 0;
+}
+
+@media (max-width: 600px) {
+  .video-chat-active .room-info { padding-inline: 12px; }
+  .video-room { grid-template-columns: minmax(0, 1fr); gap: 12px; padding-inline: 12px; }
+  .video-room .chat-section { height: 220px; }
+}
+
 /* 移动端适配 */
 @media screen and (max-width: 768px) {
   .container {
@@ -500,12 +493,6 @@ onMounted(async () => {
 
   .info-item {
     gap: 6px;
-  }
-
-  .login-btn,
-  .logout-btn {
-    width: 100%;
-    margin-top: 5px;
   }
 
   .note {

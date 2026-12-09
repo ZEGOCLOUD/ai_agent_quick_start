@@ -1,5 +1,7 @@
 import { ref } from "vue";
-import type { ExpressManager } from "../solution/ExpressManager";
+import type { ZegoExpressEngine } from "zego-express-engine-webrtc";
+import type { ZegoEvent } from "zego-express-engine-webrtc/sdk/code/zh/ZegoExpressEntity.web";
+import { AgentStatus } from "../types/enum";
 import { logger } from "../utils/logger";
 import { ErrorHandler } from "../utils/error-handler";
 
@@ -15,7 +17,7 @@ interface RoomMessage {
   SeqId: number;
   Round: number;
   Cmd: number;
-  Data: MessageData;
+  Data: MessageData & { Status?: AgentStatus };
 }
 
 export interface Message {
@@ -27,7 +29,7 @@ export interface Message {
   round: number;
 }
 
-export function useChat(zg: ExpressManager) {
+export function useChat() {
   // 状态管理
   const messages = ref<Message[]>([]);
   let agentMsgMap: Record<string, Message[]> = {};
@@ -144,53 +146,69 @@ export function useChat(zg: ExpressManager) {
   /**
    * 设置事件监听
    */
-  function setupEventListeners() {
-    zg.on("recvExperimentalAPI", (result: Record<string, any>) => {
+  function setupEventListeners(
+    engine: ZegoExpressEngine,
+    isActive: () => boolean,
+    onAgentStatus: (status: AgentStatus) => void,
+  ) {
+    let statusSeqId = -1;
+    const onExperimental: ZegoEvent["recvExperimentalAPI"] = (result) => {
       const { method, content } = result;
-      if (method === "onRecvRoomChannelMessage") {
+      if (isActive() && method === "onRecvRoomChannelMessage") {
         try {
-          const recvMsg = JSON.parse(content.msgContent);
+          const recvMsg: RoomMessage = JSON.parse(content.msgContent);
+          if (recvMsg.Cmd === 6) {
+            const status = recvMsg.Data?.Status;
+            if (typeof status === "number" && AgentStatus[status] && recvMsg.SeqId > statusSeqId) {
+              statusSeqId = recvMsg.SeqId;
+              onAgentStatus(status);
+            }
+            return;
+          }
           handleRoomCommandMessage(recvMsg);
         } catch (error) {
           logger.error('CHAT', '解析房间消息失败', { method, content, error });
           ErrorHandler.handle(error, 'useChat.recvExperimentalAPI');
         }
       }
-    });
-    zg.callExperimentalAPI({ method: "onRecvRoomChannelMessage", params: {} });
+    };
     // 兼容旧的消息通道
-    // zg.off("IMRecvCustomCommand");
-    zg.on(
-      "IMRecvCustomCommand",
-      (_: string, __: any, command: string) => {
-        logger.debug('CHAT', '接收自定义命令消息 (兼容模式)', { command });
-        try {
-          const message = JSON.parse(command);
-          logger.debug('CHAT', '解析自定义命令消息', { message });
-          
-          if (message.cmd && message.data) {
-            const { cmd, seq_id, round, timestamp } = message;
-            const { message_id, text, end_flag, speak_status } = message.data;
-            
-            handleRoomCommandMessage({
-              Cmd: cmd,
-              SeqId: seq_id,
-              Round: round,
-              Timestamp: timestamp,
-              Data: {
-                MessageId: message_id,
-                Text: text,
-                EndFlag: end_flag,
-                SpeakStatus: speak_status,
-              },
-            });
-          }
-        } catch (error) {
-          logger.error('CHAT', '解析自定义命令消息失败', { command, error });
-          ErrorHandler.handle(error, 'useChat.IMRecvCustomCommand');
+    const onCustomCommand: ZegoEvent["IMRecvCustomCommand"] = (_, __, command) => {
+      if (!isActive()) return;
+      logger.debug('CHAT', '接收自定义命令消息 (兼容模式)', { command });
+      try {
+        const message = JSON.parse(command);
+        logger.debug('CHAT', '解析自定义命令消息', { message });
+
+        if (message.cmd && message.data) {
+          const { cmd, seq_id, round, timestamp } = message;
+          const { message_id, text, end_flag, speak_status } = message.data;
+
+          handleRoomCommandMessage({
+            Cmd: cmd,
+            SeqId: seq_id,
+            Round: round,
+            Timestamp: timestamp,
+            Data: {
+              MessageId: message_id,
+              Text: text,
+              EndFlag: end_flag,
+              SpeakStatus: speak_status,
+            },
+          });
         }
+      } catch (error) {
+        logger.error('CHAT', '解析自定义命令消息失败', { command, error });
+        ErrorHandler.handle(error, 'useChat.IMRecvCustomCommand');
       }
-    );
+    };
+    engine.on("recvExperimentalAPI", onExperimental);
+    engine.on("IMRecvCustomCommand", onCustomCommand);
+    engine.callExperimentalAPI({ method: "onRecvRoomChannelMessage", params: {} });
+    return () => {
+      engine.off("recvExperimentalAPI", onExperimental);
+      engine.off("IMRecvCustomCommand", onCustomCommand);
+    };
   }
 
   function clearMessages() {

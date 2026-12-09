@@ -6,18 +6,19 @@
 
 ZEGOCLOUD Real-time Interactive AI Agent (hereinafter referred to as "Interactive AI" or "AI Agent"), by integrating SDK and server-side APIs, can quickly implement interactive capabilities such as ultra-low-latency IM text/image chat, voice calls, and digital human voice calls between users and AI (intelligent agents), thereby meeting scenarios such as AI companionship, AI customer service, and AI digital human live streaming. ZEGOCLOUD AI Agent supports custom settings for personality, voice, appearance, etc., supports multiple large language models (LLM), text-to-speech services (TTS), and also supports long-term memory, external knowledge bases, and model fine-tuning, thus achieving more perfect intelligent agents.
 
-This article introduces how to run the sample code on the iOS platform, connect to the AI Agent test business service, and implement voice conversations with digital humans.
+This guide shows how to run the Web sample with audio calls, video calls, digital human calls, and live digital human playback.
 
 ## Prerequisites
 
 - You have already created a project in the [ZEGOCLOUD Console](https://console.zegocloud.com/) and applied for valid `AppID` and `Server URL`.
 - You have contacted ZEGOCLOUD technical support to enable Digital human AI service and related interface permissions.
 - You have contacted ZEGOCLOUD technical support to create a digital human.
+- Video calls require a backend with `POST /api/start-video` and an Agent model that supports image input.
 
 ## Environment Requirements
 
 - Modern browser (supports WebRTC)
-- Microphone permissions
+- Microphone permission for interactive calls, plus camera permission for video calls. Use HTTPS or `localhost` for video calls.
 - ZEGOCLOUD account and AppID (obtained from ZEGOCLOUD Console)
 
 ## Running Steps
@@ -32,6 +33,8 @@ This article introduces how to run the sample code on the iOS platform, connect 
 
 4. Execute `pnpm dev` to start the project
 5. Visit `http://localhost:5173` in your browser to start the experience
+
+Select **Start Video Call** and grant camera and microphone access. Once connected, the local preview replaces the image placeholder and captions appear in the existing chat panel. The Agent sees your camera feed and replies with audio and captions. It does not display a digital human. Turning off the camera leaves the audio call active.
 
 ## Detailed Explanation of Sample Code
 
@@ -59,14 +62,15 @@ VITE_API_TIMEOUT=30000                    # API request timeout
     ├── api
     │   └── agent       # AI Agent API
     ├── components
-    │   ├── VoiceChat  # Voice chat component
+    │   ├── Chat       # Call entry points and call views
+    │   ├── VideoCall  # Camera preview, captions and device controls
     │   ├── ChatMessage # Chat message component
     │   └── RemoteSteamView # Remote stream container component
     ├── hooks
-    │   └── useChat     # Chat-related hooks
-    │   └── useRoom     # Room-related hooks
+    │   ├── useChat      # Caption and Agent status parsing
+    │   └── useRoom      # Shared call lifecycle for all four modes
     ├── solution
-    │   └── ExpressManager # Express SDK management class
+    │   └── ExpressManager # Express engine creation
     ├── utils
     │   └── http        # HTTP request utilities
     └── config          # Configuration files

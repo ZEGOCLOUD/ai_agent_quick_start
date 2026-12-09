@@ -1,6 +1,6 @@
 import { ZegoExpressEngine } from "zego-express-engine-webrtc";
 import type ZegoLocalStream from "zego-express-engine-webrtc/sdk/code/zh/ZegoLocalStream.web";
-import type { ZegoEvent } from "zego-express-engine-webrtc/sdk/code/zh/ZegoExpressEntity.web";
+import type { ZegoEvent, ZegoWebPlayOption } from "zego-express-engine-webrtc/sdk/code/zh/ZegoExpressEntity.web";
 import { logger } from "../utils/logger";
 import { ErrorHandler, createError } from "../utils/error-handler";
 
@@ -39,11 +39,19 @@ export class ExpressManager {
     return ExpressManager.instance;
   }
 
-  public async initSDK(appID: number, server: string): Promise<void> {
+  public static createSession(): ExpressManager {
+    return new ExpressManager();
+  }
+
+  public async initSDK(
+    appID: number,
+    server: string,
+    scenario = ZegoScenario.HighQualityChatroom,
+  ): Promise<void> {
     try {
       logger.info('SDK', 'ZEGO Express SDK 初始化开始', { appID, server });
       this.express = new ZegoExpressEngine(appID, server, {
-        scenario: ZegoScenario.HighQualityChatroom,
+        scenario,
       });
       logger.info('SDK', 'ZEGO Express SDK 初始化成功');
     } catch (error) {
@@ -120,9 +128,13 @@ export class ExpressManager {
   }
 
   public createAudioStream() {
+    return this.createLocalStream(false);
+  }
+
+  public createLocalStream(video: boolean) {
     const custom = {
       camera: {
-        video: false,
+        video,
         audio: true,
       },
     };
@@ -138,17 +150,18 @@ export class ExpressManager {
   public startPublishingStream(
     streamID: string,
     LocalStream: ZegoLocalStream | MediaStream
-  ): void {
+  ): boolean {
     try {
       if (!this.express) {
         throw createError.sdk("Express SDK 未初始化", { canRetry: false });
       }
       
       logger.info('SDK', 'Express SDK 开始推流', { streamID });
-      this.express.startPublishingStream(streamID, LocalStream, {
+      const started = this.express.startPublishingStream(streamID, LocalStream, {
         enableAutoSwitchVideoCodec: true,
       });
       logger.info('SDK', 'Express SDK 推流启动成功', { streamID });
+      return started;
     } catch (error) {
       logger.error('SDK', 'Express SDK 推流启动失败', { streamID, error });
       throw ErrorHandler.handle(error, 'ExpressManager.startPublishingStream');
@@ -161,8 +174,8 @@ export class ExpressManager {
     }
   }
 
-  public startPlayingStream(streamID: string) {
-    return this.express!.startPlayingStream(streamID);
+  public startPlayingStream(streamID: string, options?: ZegoWebPlayOption) {
+    return this.express!.startPlayingStream(streamID, options);
   }
 
   public createRemoteStreamView(remoteStream: MediaStream) {
