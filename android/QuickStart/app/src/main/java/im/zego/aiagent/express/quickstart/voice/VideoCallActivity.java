@@ -51,10 +51,12 @@ import org.json.JSONObject;
  * <p>
  * 接口调用顺序：
  * <pre>
- * 1. initExpressSDK() + startPreview  初始化 Express 引擎，开启本地预览
+ * 1. initEngine()                    初始化 Express 引擎
  * 2. requestZegoToken()              GET  /api/zego-token      获取登录 token
  * 3. ExpressHelper.loginRoom()       登录 Express 房间（advancedConfig 与语音场景相同）
- * 4. ├─ startPublishingStream()      房间登录成功后：推本地音视频流（含摄像头画面）
+ * 4. 房间登录成功后，在 UI 线程依次：
+ *    ├─ startCameraPreview()         开启本地预览和摄像头（必须在推流前）
+ *    ├─ startPublishingStream()      推本地音视频流（含摄像头画面）
  *    └─ startVideoCall()             POST /api/start-video     启动支持图片输入的 Agent
  * 5. (拉 Agent 流，开始视频通话)
  *
@@ -86,6 +88,8 @@ public class VideoCallActivity extends AppCompatActivity {
     private boolean micOn = true;
     private boolean cameraOn = true;
     private boolean usingFrontCamera = true;
+    /** 登录成功后是否已开启过摄像头，切到后台 / 回到前台时据此判断是否需要处理摄像头；只在 UI 线程读写 */
+    private boolean cameraStarted = false;
 
     /**
      * 引擎事件：房间消息（字幕 / Agent 状态）、房间状态
@@ -268,7 +272,7 @@ public class VideoCallActivity extends AppCompatActivity {
     }
 
     /**
-     * 进入连接流程：初始化引擎 + 本地预览 → 取 token → 登录房间 → 推流 → 启动 Agent
+     * 进入连接流程：初始化引擎 → 取 token → 登录房间 → 开启摄像头 → 推流 → 启动 Agent
      */
     private void startCall() {
         showLoading(true);
@@ -278,23 +282,19 @@ public class VideoCallActivity extends AppCompatActivity {
     }
 
     /**
-     * 开启本地摄像头预览和采集（默认使用前置摄像头）。
-     * 实测在本示例的引擎配置下，预览和推流都不会自动启动摄像头采集，需要显式开启；
-     * 放在登录成功、开始推流之后调用。
+     * 开启本地摄像头预览和采集（默认使用前置摄像头），在 UI 线程调用。
+     * HIGH_QUALITY_CHATROOM 场景下摄像头默认关闭，预览和推流都不会自动启动摄像头采集，需要显式开启；
+     * 文档要求在推流前调用，否则推送的流只包含音频。
      * 预览区铺满整个页面，和默认采集画面（360×640）的比例通常不一致；用 ASPECT_FILL 等比裁剪填满，不留边。
      * 裁剪只影响本地预览，推给 Agent 的仍是完整画面。
      */
     private void startCameraPreview() {
-        runOnUiThread(() -> {
-            if (isPageGone()) {
-                return;
-            }
-            TextureView previewView = findViewById(R.id.preview);
-            ZegoCanvas canvas = new ZegoCanvas(previewView);
-            canvas.viewMode = ZegoViewMode.ASPECT_FILL;
-            ZegoExpressEngine.getEngine().startPreview(canvas);
-            ZegoExpressEngine.getEngine().enableCamera(true);
-        });
+        TextureView previewView = findViewById(R.id.preview);
+        ZegoCanvas canvas = new ZegoCanvas(previewView);
+        canvas.viewMode = ZegoViewMode.ASPECT_FILL;
+        ZegoExpressEngine.getEngine().startPreview(canvas);
+        ZegoExpressEngine.getEngine().enableCamera(true);
+        cameraStarted = true;
     }
 
     /**
@@ -322,12 +322,20 @@ public class VideoCallActivity extends AppCompatActivity {
                                     return;
                                 }
                                 if (errorCode == 0) {
-                                    // 登录成功后推本地音视频流（含摄像头画面），开启本地预览，再启动 Agent
-                                    ZegoExpressEngine.getEngine()
-                                        .startPublishingStream(Constant.user_stream_id);
-                                    ZegoExpressEngine.getEngine().muteMicrophone(false);
-                                    startCameraPreview();
-                                    startVideoCall();
+                                    // 登录回调不在 UI 线程：切到 UI 线程后依次开启摄像头、推流、启动 Agent，
+                                    // 保证摄像头先于推流开启
+                                    runOnUiThread(() -> {
+                                        if (isPageGone()) {
+                                            return;
+                                        }
+                                        startCameraPreview();
+                                        // 开启摄像头以后推送包含视频的流
+                                        ZegoExpressEngine.getEngine()
+                                            .startPublishingStream(Constant.user_stream_id);
+                                        // 设置麦克风静音状态，false 表示不静音，true 表示静音
+                                        ZegoExpressEngine.getEngine().muteMicrophone(false);
+                                        startVideoCall();
+                                    });
                                 } else {
                                     showError("loginRoom", "join room failed: " + errorCode);
                                 }
@@ -499,6 +507,15 @@ public class VideoCallActivity extends AppCompatActivity {
     private boolean finishedInOnPauseLifeCycle = false;
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        // 回到前台：按摄像头开关的状态恢复采集（切到后台时在 onStop 关闭）
+        if (cameraStarted) {
+            ZegoExpressEngine.getEngine().enableCamera(cameraOn);
+        }
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         if (isFinishing()) {
@@ -506,6 +523,16 @@ public class VideoCallActivity extends AppCompatActivity {
             // 避免反复进出本页面时上一个页面的 onDestroy 晚于下一个页面的 onCreate 而误销毁新引擎
             finishedInOnPauseLifeCycle = true;
             onActivityStartDestroy();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // 切到后台：关闭摄像头，避免持续占用摄像头并产生额外流量，回到前台再恢复。
+        // 本页正在销毁时引擎已在 onPause 中释放，不处理
+        if (cameraStarted && !isFinishing()) {
+            ZegoExpressEngine.getEngine().enableCamera(false);
         }
     }
 
