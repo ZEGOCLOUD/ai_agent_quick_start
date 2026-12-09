@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 视频通话：本地摄像头预览 + Agent 状态 + 字幕 + 通话控制；连接期间盖一层不透明的加载层 -->
+<!-- 视频通话：本地摄像头预览铺满整页，Agent 状态 / Info / 字幕 / 通话控制叠在画面上；连接期间盖一层不透明的加载层 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
   xmlns:app="http://schemas.android.com/apk/res-auto"
   xmlns:tools="http://schemas.android.com/tools"
@@ -9,237 +9,216 @@
   android:background="#FFFFFF"
   tools:context=".voice.VideoCallActivity">
 
-  <LinearLayout
+  <!-- 本地摄像头预览：铺满整个页面，不预留数字人视频区域 -->
+  <FrameLayout
+    android:id="@+id/preview_box"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical">
+    android:background="#E9EEF5">
 
-    <!-- 顶栏：标题 + Info 入口 -->
-    <FrameLayout
+    <TextureView
+      android:id="@+id/preview"
       android:layout_width="match_parent"
-      android:layout_height="wrap_content"
-      android:paddingStart="16dp"
-      android:paddingTop="12dp"
-      android:paddingEnd="8dp">
+      android:layout_height="match_parent" />
 
-      <TextView
-        android:id="@+id/title"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="start|center_vertical"
-        android:paddingTop="4dp"
-        android:paddingBottom="4dp"
-        android:text="Video Call"
-        android:textColor="#15233B"
-        android:textSize="20sp"
-        android:textStyle="bold" />
-
-      <Button
-        android:id="@+id/info_button"
-        style="?android:attr/borderlessButtonStyle"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="end|center_vertical"
-        android:padding="8dp"
-        android:text="ⓘ Info"
-        android:textAllCaps="false"
-        android:textColor="#2860D9" />
-    </FrameLayout>
-
-    <!-- Agent 状态卡片：第一行状态，通话中随房间消息（cmd==6）刷新；第二行是固定的使用提示 -->
-    <LinearLayout
+    <!-- 摄像头关闭时覆盖在预览区上的占位提示 -->
+    <TextView
+      android:id="@+id/camera_off_tip"
       android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:background="#E9EEF5"
+      android:gravity="center"
+      android:text="Your camera is off."
+      android:textColor="#56677E"
+      android:textSize="16sp"
+      android:visibility="gone" />
+  </FrameLayout>
+
+  <!-- 浮层：Agent 状态、Info、字幕、通话控制，都叠在画面上，不占布局。
+       系统栏的内边距加在这一层而不是 main 上（见 VideoCallActivity），画面才能铺到屏幕边缘 -->
+  <androidx.constraintlayout.widget.ConstraintLayout
+    android:id="@+id/overlay"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!-- Info 入口：右上角 -->
+    <Button
+      android:id="@+id/info_button"
+      android:layout_width="wrap_content"
       android:layout_height="wrap_content"
-      android:layout_marginStart="12dp"
-      android:layout_marginTop="8dp"
+      android:layout_marginTop="12dp"
       android:layout_marginEnd="12dp"
+      android:backgroundTint="#F3F6FB"
+      android:letterSpacing="0"
+      android:paddingStart="12dp"
+      android:paddingEnd="12dp"
+      android:text="ⓘ Info"
+      android:textAllCaps="false"
+      android:textColor="#2860D9"
+      android:textSize="13sp"
+      android:textStyle="bold"
+      app:layout_constraintEnd_toEndOf="parent"
+      app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Agent 状态：顶部左右居中，通话中随房间消息（cmd==6）刷新 -->
+    <TextView
+      android:id="@+id/agent_status"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
       android:background="@drawable/bg_light_card"
-      android:orientation="vertical"
+      android:drawableStart="@drawable/shape_status_dot"
+      android:drawablePadding="6dp"
+      android:gravity="center_vertical"
       android:paddingStart="16dp"
       android:paddingTop="10dp"
       android:paddingEnd="16dp"
-      android:paddingBottom="10dp">
+      android:paddingBottom="10dp"
+      android:text="Agent • Idle"
+      android:textColor="#2254B8"
+      android:textSize="14sp"
+      android:textStyle="bold"
+      android:visibility="invisible"
+      app:layout_constraintBottom_toBottomOf="@id/info_button"
+      app:layout_constraintEnd_toEndOf="parent"
+      app:layout_constraintStart_toStartOf="parent"
+      app:layout_constraintTop_toTopOf="@id/info_button" />
 
-      <TextView
-        android:id="@+id/agent_status"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:drawableStart="@drawable/shape_status_dot"
-        android:drawablePadding="6dp"
-        android:gravity="center_vertical"
-        android:text="Agent • Idle"
-        android:textColor="#2254B8"
-        android:textSize="14sp"
-        android:textStyle="bold"
-        android:visibility="invisible" />
-
-      <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:text="Show something and ask me."
-        android:textColor="#62738E"
-        android:textSize="11sp" />
-    </LinearLayout>
-
-    <!-- Info：只读的会话字段，行内容由 VideoCallActivity 动态添加；点击 Info 按钮展开 / 收起 -->
+    <!-- Info：只读的会话字段，行内容由 VideoCallActivity 动态添加；点击 Info 按钮展开 / 收起。
+         悬浮在 Info 按钮下方，宽度随内容（最宽 280dp），展开时只盖住右上角的一块画面，不影响预览布局 -->
     <LinearLayout
       android:id="@+id/info_panel"
-      android:layout_width="match_parent"
+      android:layout_width="0dp"
       android:layout_height="wrap_content"
-      android:layout_marginStart="12dp"
-      android:layout_marginTop="8dp"
-      android:layout_marginEnd="12dp"
+      android:layout_marginTop="4dp"
       android:background="@drawable/bg_light_card"
       android:orientation="vertical"
       android:padding="12dp"
-      android:visibility="gone" />
+      android:visibility="gone"
+      app:layout_constraintEnd_toEndOf="@id/info_button"
+      app:layout_constraintHorizontal_bias="1"
+      app:layout_constraintStart_toStartOf="parent"
+      app:layout_constraintTop_toBottomOf="@id/info_button"
+      app:layout_constraintWidth_default="wrap"
+      app:layout_constraintWidth_max="280dp" />
 
-    <!-- 本地摄像头预览 + 字幕；不预留数字人视频区域。
-         预览固定 9:16 并占满这一段的高度，与默认采集画面（360×640）比例一致，不会留黑边；
-         字幕列表叠在预览的下半部分，位置与单独占一行时相同，气泡自带背景，叠在画面上仍可读 -->
-    <androidx.constraintlayout.widget.ConstraintLayout
-      android:id="@+id/preview_container"
-      android:layout_width="match_parent"
-      android:layout_height="0dp"
-      android:layout_weight="1"
-      android:layout_marginTop="8dp">
-
-      <!-- 字幕列表的上沿：这一段的 50% 处 -->
-      <androidx.constraintlayout.widget.Guideline
-        android:id="@+id/subtitle_top"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        app:layout_constraintGuide_percent="0.5" />
-
-      <FrameLayout
-        android:id="@+id/preview_box"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:background="#E9EEF5"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintDimensionRatio="9:16"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent">
-
-        <TextureView
-          android:id="@+id/preview"
-          android:layout_width="match_parent"
-          android:layout_height="match_parent" />
-
-        <!-- 摄像头关闭时覆盖在预览区上的占位提示 -->
-        <TextView
-          android:id="@+id/camera_off_tip"
-          android:layout_width="match_parent"
-          android:layout_height="match_parent"
-          android:background="#E9EEF5"
-          android:gravity="center"
-          android:text="Your camera is off."
-          android:textColor="#56677E"
-          android:textSize="16sp"
-          android:visibility="gone" />
-      </FrameLayout>
-
-      <!-- 字幕区：复用语音通话的消息列表，内容较多时独立滚动；声明在预览之后，叠在画面之上 -->
-      <im.zego.aiagent.express.quickstart.voice.AIChatListView
-        android:id="@+id/ai_chat_list"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:layout_marginStart="4dp"
-        android:layout_marginTop="8dp"
-        android:layout_marginEnd="4dp"
-        android:background="@android:color/transparent"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="@id/subtitle_top" />
-    </androidx.constraintlayout.widget.ConstraintLayout>
-
-    <!-- 通话控制：麦克风 / 摄像头 / 切换摄像头 -->
-    <LinearLayout
-      android:id="@+id/controls"
-      android:layout_width="match_parent"
-      android:layout_height="wrap_content"
-      android:layout_marginStart="12dp"
-      android:layout_marginTop="8dp"
-      android:layout_marginEnd="12dp"
-      android:orientation="horizontal">
-
-      <Button
-        android:id="@+id/mic_button"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_weight="1"
-        android:backgroundTint="#F3F6FB"
-        android:letterSpacing="0"
-        android:paddingStart="4dp"
-        android:paddingEnd="4dp"
-        android:text="Mic On"
-        android:textAllCaps="false"
-        android:textColor="#243552"
-        android:textSize="13sp"
-        android:textStyle="bold" />
-
-      <Button
-        android:id="@+id/camera_button"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="8dp"
-        android:layout_weight="1"
-        android:backgroundTint="#F3F6FB"
-        android:letterSpacing="0"
-        android:paddingStart="4dp"
-        android:paddingEnd="4dp"
-        android:text="Camera On"
-        android:textAllCaps="false"
-        android:textColor="#243552"
-        android:textSize="13sp"
-        android:textStyle="bold" />
-
-      <Button
-        android:id="@+id/switch_camera_button"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="8dp"
-        android:layout_weight="1.2"
-        android:backgroundTint="#F3F6FB"
-        android:letterSpacing="0"
-        android:paddingStart="4dp"
-        android:paddingEnd="4dp"
-        android:text="Switch Camera"
-        android:textAllCaps="false"
-        android:textColor="#243552"
-        android:textSize="13sp"
-        android:textStyle="bold" />
-    </LinearLayout>
-
-    <!-- 只有一个可用摄像头时显示，说明切换按钮被禁用的原因 -->
-    <TextView
-      android:id="@+id/switch_camera_reason"
+    <!-- 字幕列表的上沿：浮层的 50% 处 -->
+    <androidx.constraintlayout.widget.Guideline
+      android:id="@+id/subtitle_top"
       android:layout_width="wrap_content"
       android:layout_height="wrap_content"
-      android:layout_gravity="center_horizontal"
-      android:layout_marginTop="4dp"
-      android:text="Switch Camera is unavailable: this device has only one camera."
-      android:textColor="#63738A"
-      android:textSize="12sp"
-      android:visibility="gone" />
+      android:orientation="horizontal"
+      app:layout_constraintGuide_percent="0.5" />
 
-    <Button
-      android:id="@+id/end_call"
-      android:layout_width="220dp"
+    <!-- 字幕区：复用语音通话的消息列表，内容较多时独立滚动；叠在画面的下半部分，下沿停在通话控制之上 -->
+    <im.zego.aiagent.express.quickstart.voice.AIChatListView
+      android:id="@+id/ai_chat_list"
+      android:layout_width="0dp"
+      android:layout_height="0dp"
+      android:layout_marginStart="4dp"
+      android:layout_marginTop="8dp"
+      android:layout_marginEnd="4dp"
+      android:background="@android:color/transparent"
+      app:layout_constraintBottom_toTopOf="@id/controls"
+      app:layout_constraintEnd_toEndOf="parent"
+      app:layout_constraintStart_toStartOf="parent"
+      app:layout_constraintTop_toTopOf="@id/subtitle_top" />
+
+    <!-- 通话控制：麦克风 / 摄像头 / 切换摄像头 / 挂断，悬浮在画面底部 -->
+    <LinearLayout
+      android:id="@+id/controls"
+      android:layout_width="0dp"
       android:layout_height="wrap_content"
-      android:layout_gravity="center_horizontal"
-      android:layout_marginTop="12dp"
-      android:layout_marginBottom="20dp"
-      android:backgroundTint="#D93D4A"
-      android:text="End Call"
-      android:textAllCaps="false"
-      android:textColor="#FFFFFF"
-      android:textStyle="bold" />
-  </LinearLayout>
+      android:orientation="vertical"
+      app:layout_constraintBottom_toBottomOf="parent"
+      app:layout_constraintEnd_toEndOf="parent"
+      app:layout_constraintStart_toStartOf="parent">
+
+      <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:orientation="horizontal">
+
+        <Button
+          android:id="@+id/mic_button"
+          android:layout_width="0dp"
+          android:layout_height="wrap_content"
+          android:layout_weight="1"
+          android:backgroundTint="#F3F6FB"
+          android:letterSpacing="0"
+          android:paddingStart="4dp"
+          android:paddingEnd="4dp"
+          android:text="Mic On"
+          android:textAllCaps="false"
+          android:textColor="#243552"
+          android:textSize="13sp"
+          android:textStyle="bold" />
+
+        <Button
+          android:id="@+id/camera_button"
+          android:layout_width="0dp"
+          android:layout_height="wrap_content"
+          android:layout_marginStart="8dp"
+          android:layout_weight="1"
+          android:backgroundTint="#F3F6FB"
+          android:letterSpacing="0"
+          android:paddingStart="4dp"
+          android:paddingEnd="4dp"
+          android:text="Camera On"
+          android:textAllCaps="false"
+          android:textColor="#243552"
+          android:textSize="13sp"
+          android:textStyle="bold" />
+
+        <Button
+          android:id="@+id/switch_camera_button"
+          android:layout_width="0dp"
+          android:layout_height="wrap_content"
+          android:layout_marginStart="8dp"
+          android:layout_weight="1.2"
+          android:backgroundTint="#F3F6FB"
+          android:letterSpacing="0"
+          android:paddingStart="4dp"
+          android:paddingEnd="4dp"
+          android:text="Switch Camera"
+          android:textAllCaps="false"
+          android:textColor="#243552"
+          android:textSize="13sp"
+          android:textStyle="bold" />
+      </LinearLayout>
+
+      <!-- 只有一个可用摄像头时显示，说明切换按钮被禁用的原因 -->
+      <TextView
+        android:id="@+id/switch_camera_reason"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="4dp"
+        android:background="@drawable/bg_light_card"
+        android:paddingStart="10dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="4dp"
+        android:text="Switch Camera is unavailable: this device has only one camera."
+        android:textColor="#63738A"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
+      <Button
+        android:id="@+id/end_call"
+        android:layout_width="220dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="12dp"
+        android:layout_marginBottom="20dp"
+        android:backgroundTint="#D93D4A"
+        android:text="End Call"
+        android:textAllCaps="false"
+        android:textColor="#FFFFFF"
+        android:textStyle="bold" />
+    </LinearLayout>
+  </androidx.constraintlayout.widget.ConstraintLayout>
 
   <!-- 连接中的加载层：不透明，等待期间可以直接取消返回首页 -->
   <FrameLayout

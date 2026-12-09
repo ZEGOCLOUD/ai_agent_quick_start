@@ -155,10 +155,11 @@ public class VideoCallActivity extends AppCompatActivity {
     }
 
     /**
-     * 初始化控件：状态栏内边距、Info 面板、通话控制、字幕
+     * 初始化控件：浮层的系统栏内边距、Info 面板、通话控制、字幕
      */
     private void initViews() {
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main), (v, insets) -> {
+        // 系统栏内边距只加在浮层上：按钮和字幕避开系统栏，摄像头画面铺到屏幕边缘
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.overlay), (v, insets) -> {
             Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
             v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom);
             return insets;
@@ -280,7 +281,8 @@ public class VideoCallActivity extends AppCompatActivity {
      * 开启本地摄像头预览和采集（默认使用前置摄像头）。
      * 实测在本示例的引擎配置下，预览和推流都不会自动启动摄像头采集，需要显式开启；
      * 放在登录成功、开始推流之后调用。
-     * 预览区由布局固定为 9:16，与默认采集画面（360×640）比例一致；用 ASPECT_FIT 等比完整显示，比例不一致时留边而不裁剪。
+     * 预览区铺满整个页面，和默认采集画面（360×640）的比例通常不一致；用 ASPECT_FILL 等比裁剪填满，不留边。
+     * 裁剪只影响本地预览，推给 Agent 的仍是完整画面。
      */
     private void startCameraPreview() {
         runOnUiThread(() -> {
@@ -289,7 +291,7 @@ public class VideoCallActivity extends AppCompatActivity {
             }
             TextureView previewView = findViewById(R.id.preview);
             ZegoCanvas canvas = new ZegoCanvas(previewView);
-            canvas.viewMode = ZegoViewMode.ASPECT_FIT;
+            canvas.viewMode = ZegoViewMode.ASPECT_FILL;
             ZegoExpressEngine.getEngine().startPreview(canvas);
             ZegoExpressEngine.getEngine().enableCamera(true);
         });
