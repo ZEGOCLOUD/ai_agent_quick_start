@@ -98,7 +98,7 @@ public class HttpHelper {
                     return;
                 }
                 if (!response.isSuccessful()) {
-                    callback.onFailure("http failed: " + response.code());
+                    callback.onErrorResponse(response.code(), response.body().string());
                     return;
                 }
                 try {
@@ -128,5 +128,17 @@ public class HttpHelper {
          * @param errorMsg 已拼接好的错误描述
          */
         void onFailure(String errorMsg);
+
+        /**
+         * 收到非 2xx 响应。
+         * 默认按失败处理且只给状态码（与旧行为一致）；需要展示业务后台错误码的页面可覆盖此方法，
+         * 自行解析响应体（业务后台出错时返回 HTTP 500 + JSON，内含 code / message）。
+         *
+         * @param httpCode     HTTP 状态码
+         * @param responseBody 响应体字符串，通常是 JSON
+         */
+        default void onErrorResponse(int httpCode, String responseBody) {
+            onFailure("http failed: " + httpCode);
+        }
     }
 }

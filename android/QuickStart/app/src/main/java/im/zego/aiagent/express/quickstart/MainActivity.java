@@ -8,6 +8,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import im.zego.aiagent.express.quickstart.util.HttpHelper;
 import im.zego.aiagent.express.quickstart.video.DigitalHumanActivity;
 import im.zego.aiagent.express.quickstart.video.LiveDigitalHumanActivity;
+import im.zego.aiagent.express.quickstart.voice.VideoCallActivity;
 import im.zego.aiagent.express.quickstart.voice.VoiceChatActivity;
 
 public class MainActivity extends AppCompatActivity {
@@ -22,6 +23,15 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
             Intent intent = new Intent(MainActivity.this, VoiceChatActivity.class);
+            startActivity(intent);
+        });
+
+        // 视频通话：流程与语音通话相同，额外把摄像头画面作为 Agent 的视觉输入
+        findViewById(R.id.button_start_video_call).setOnClickListener(view -> {
+            if (!checkConfigValid()) {
+                return;
+            }
+            Intent intent = new Intent(MainActivity.this, VideoCallActivity.class);
             startActivity(intent);
         });
 

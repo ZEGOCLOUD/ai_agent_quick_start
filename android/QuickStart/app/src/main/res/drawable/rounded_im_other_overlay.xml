@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 对方消息气泡，用于字幕叠在视频画面上的场景：不透明底色，保证黑色文字可读 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#E9EEF5" />
+    <corners
+        android:bottomLeftRadius="0dp"
+        android:bottomRightRadius="12dp"
+        android:topLeftRadius="12dp"
+        android:topRightRadius="12dp" />
+</shape>

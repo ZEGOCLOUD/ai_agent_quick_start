@@ -50,6 +50,23 @@ public class AIChatListView extends ListView {
         initView();
     }
 
+    /**
+     * 开启后，消息前会带上说话人前缀：己方消息为 You，对方消息为 Agent。
+     * 默认关闭，语音通话页保持原样。
+     */
+    public void setSpeakerPrefixEnabled(boolean enabled) {
+        messageAdapter.speakerPrefixEnabled = enabled;
+    }
+
+    /**
+     * 设置对方（AI Agent）消息气泡的背景，需在收到消息前调用。
+     * 默认的 rounded_im_other 是半透明的，放在白色页面上没问题；
+     * 字幕叠在视频画面上时（视频通话页）要换成不透明背景，否则黑色文字看不清。
+     */
+    public void setAgentBubbleBackground(int backgroundResId) {
+        messageAdapter.agentBubbleBackground = backgroundResId;
+    }
+
     private void initView() {
         messageAdapter = new ZegoVoiceCallMessageAdapter();
         setAdapter(messageAdapter);
@@ -109,6 +126,10 @@ public class AIChatListView extends ListView {
     public static class ZegoVoiceCallMessageAdapter extends BaseAdapter {
 
         private final List<AudioChatMessage> messages = new ArrayList<>();
+        /** 是否在消息前加上说话人前缀（You / Agent），默认关闭 */
+        private boolean speakerPrefixEnabled = false;
+        /** 对方消息气泡的背景，默认与语音通话页相同 */
+        private int agentBubbleBackground = R.drawable.rounded_im_other;
 
         public void onMessageListUpdated(List<AudioChatMessage> newMessages) {
             messages.clear();
@@ -161,13 +182,15 @@ public class AIChatListView extends ListView {
                 lp.startToStart = ConstraintLayout.LayoutParams.UNSET;
             } else {
                 // 对方消息
-                holder.content.setBackgroundResource(R.drawable.rounded_im_other);
+                holder.content.setBackgroundResource(agentBubbleBackground);
                 holder.content.setTextColor(0xFF000000); // 黑色
                 lp.endToEnd = ConstraintLayout.LayoutParams.UNSET;
                 lp.startToStart = ConstraintLayout.LayoutParams.PARENT_ID;
             }
             holder.content.setLayoutParams(lp);
-            holder.content.setText(message.data.text);
+            String text = message.data.text != null ? message.data.text : "";
+            holder.content.setText(speakerPrefixEnabled
+                ? (message.cmd == 3 ? "You: " : "Agent: ") + text : text);
         }
 
         static class ViewHolder {

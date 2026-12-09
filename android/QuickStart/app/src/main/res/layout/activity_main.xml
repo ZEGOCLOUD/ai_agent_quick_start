@@ -8,12 +8,11 @@
 
     <Button
         android:id="@+id/button_voice_call"
-        android:layout_width="wrap_content"
+        android:layout_width="240dp"
         android:layout_height="wrap_content"
         android:layout_marginBottom="8dp"
-        android:paddingLeft="32dp"
-        android:paddingRight="32dp"
         android:text="StartAudioAgentCall"
+        android:maxLines="1"
         android:textAllCaps="false"
         app:layout_constraintBottom_toTopOf="@+id/button_video_call"
         app:layout_constraintEnd_toEndOf="parent"
@@ -24,13 +23,12 @@
 
     <Button
         android:id="@+id/button_video_call"
-        android:layout_width="wrap_content"
+        android:layout_width="240dp"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:layout_marginBottom="8dp"
-        android:paddingLeft="32dp"
-        android:paddingRight="32dp"
         android:text="StartDigitalHumanCall"
+        android:maxLines="1"
         android:textAllCaps="false"
         app:layout_constraintBottom_toTopOf="@+id/button_live_digital_human"
         app:layout_constraintEnd_toEndOf="parent"
@@ -39,16 +37,28 @@
 
     <Button
         android:id="@+id/button_live_digital_human"
-        android:layout_width="wrap_content"
+        android:layout_width="240dp"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:paddingLeft="32dp"
-        android:paddingRight="32dp"
         android:text="StartLiveDigitalHuman"
+        android:maxLines="1"
+        android:textAllCaps="false"
+        app:layout_constraintBottom_toTopOf="@+id/button_start_video_call"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@+id/button_video_call" />
+
+    <Button
+        android:id="@+id/button_start_video_call"
+        android:layout_width="240dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="Start Video Call"
+        android:maxLines="1"
         android:textAllCaps="false"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@+id/button_video_call" />
+        app:layout_constraintTop_toBottomOf="@+id/button_live_digital_human" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

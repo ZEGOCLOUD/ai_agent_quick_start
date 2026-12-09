@@ -5,6 +5,7 @@
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.RECORD_AUDIO" /> <!-- Android 9.0 及以下 -->
+  <uses-permission android:name="android.permission.CAMERA" /> <!-- 视频通话场景 -->
 
   <uses-sdk tools:overrideLibrary="im.zego.digitalmobile"/>
 
@@ -27,6 +28,9 @@
     <activity
       android:name=".voice.VoiceChatActivity"
       android:exported="true"></activity>
+    <activity
+      android:name=".voice.VideoCallActivity"
+      android:exported="false"></activity>
     <activity
       android:name=".video.DigitalHumanActivity"
       android:exported="true"></activity>

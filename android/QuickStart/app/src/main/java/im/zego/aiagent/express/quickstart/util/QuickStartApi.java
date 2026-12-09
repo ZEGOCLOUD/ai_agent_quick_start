@@ -20,6 +20,9 @@ public class QuickStartApi {
     /** 语音通话：启动 AI Agent */
     public static final String PATH_START = "/api/start";
 
+    /** 视频通话：启动支持图片输入的 AI Agent */
+    public static final String PATH_START_VIDEO = "/api/start-video";
+
     /** 数字人通话：启动数字人 Agent */
     public static final String PATH_START_DIGITAL_HUMAN = "/api/start-digital-human";
 
@@ -29,7 +32,7 @@ public class QuickStartApi {
     /** 播报数字人：主动让数字人播报文本（TTS） */
     public static final String PATH_SEND_AGENT_INSTANCE_TTS = "/api/send-agent-instance-tts";
 
-    /** 停止 Agent 实例（语音 / 数字人 / 播报数字人通用） */
+    /** 停止 Agent 实例（语音 / 视频 / 数字人 / 播报数字人通用） */
     public static final String PATH_STOP = "/api/stop";
 
 
@@ -60,6 +63,26 @@ public class QuickStartApi {
         body.addProperty("user_id", userId);
         body.addProperty("user_stream_id", userStreamId);
         HttpHelper.post(PATH_START, body, callback);
+    }
+
+    /**
+     * 启动视频通话 Agent（{@link #PATH_START_VIDEO}）。请求体由本方法内部组装。
+     * <p>
+     * 入参与 {@link #start} 相同；业务后台会让 AI Agent 服务按固定间隔对用户视频流抽帧，
+     * 因此 {@code userStreamId} 对应的流需要包含摄像头画面。
+     *
+     * @param roomId        RTC 房间 ID
+     * @param userId        用户 ID
+     * @param userStreamId  用户推流 ID（音视频流）
+     * @param callback      HTTP 回调
+     */
+    public static void startVideo(String roomId, String userId, String userStreamId,
+        HttpHelper.HttpCallback callback) {
+        JsonObject body = new JsonObject();
+        body.addProperty("room_id", roomId);
+        body.addProperty("user_id", userId);
+        body.addProperty("user_stream_id", userStreamId);
+        HttpHelper.post(PATH_START_VIDEO, body, callback);
     }
 
     /**
