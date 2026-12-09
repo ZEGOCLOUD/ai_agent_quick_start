@@ -4,4 +4,6 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- 调试包可连接同一局域网内的 HTTP 服务。 -->
+    <application android:usesCleartextTraffic="true" />
 </manifest>

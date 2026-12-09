@@ -35,6 +35,8 @@ NS_ASSUME_NONNULL_BEGIN
  */
 - (void)unregisterEventHandler:(id<ZegoAIAgentSubtitlesEventHandler>)handler;
 
+- (void)resetAgentStatusForNewSession;
+
 
 /**
 * 处理express onRecvExperimentalAPI接收到的消息

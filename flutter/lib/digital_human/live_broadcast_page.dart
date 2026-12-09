@@ -99,8 +99,8 @@ class _ZegoAIAgentDigitalHumanLiveBroadcastPageState
                 valueListenable: _agentInstanceIdNotifier,
                 builder: (context, instanceId, child) {
                   return Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 8, vertical: 4),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
                       color: Colors.black54,
                       borderRadius: BorderRadius.circular(4),
@@ -257,6 +257,7 @@ class _ZegoAIAgentDigitalHumanLiveBroadcastPageState
 
     try {
       final response = await _aiAgentService.startLiveDigitalHuman(_streamInfo);
+      if (!mounted) return;
 
       if (response.success) {
         _agentInstanceIdNotifier.value = response.agentInstanceId;
@@ -269,9 +270,10 @@ class _ZegoAIAgentDigitalHumanLiveBroadcastPageState
         }
       }
     } catch (e) {
+      if (!mounted) return;
       _showErrorMessage('启动数字人播报失败: $e');
     } finally {
-      _isLoadingNotifier.value = false;
+      if (mounted) _isLoadingNotifier.value = false;
     }
   }
 

@@ -11,6 +11,9 @@ enum ZegoSubtitlesMessageCommand {
 
   /// LLM文本 - 大语言模型生成的回复文本
   llmText, // 4
+
+  /// 智能体空闲、聆听、思考或说话
+  agentStatus, // 6
 }
 
 extension ZegoSubtitlesMessageCommandExtension on ZegoSubtitlesMessageCommand {
@@ -24,6 +27,8 @@ extension ZegoSubtitlesMessageCommandExtension on ZegoSubtitlesMessageCommand {
         return 3;
       case ZegoSubtitlesMessageCommand.llmText:
         return 4;
+      case ZegoSubtitlesMessageCommand.agentStatus:
+        return 6;
     }
   }
 
@@ -37,6 +42,8 @@ extension ZegoSubtitlesMessageCommandExtension on ZegoSubtitlesMessageCommand {
         return ZegoSubtitlesMessageCommand.asrText;
       case 4:
         return ZegoSubtitlesMessageCommand.llmText;
+      case 6:
+        return ZegoSubtitlesMessageCommand.agentStatus;
       default:
         return null;
     }

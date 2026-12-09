@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -9,6 +10,7 @@ import 'package:ai_agent_quickstart_flutter/digital_human/defines.dart';
 
 import 'http_utils.dart';
 import 'token_response.dart';
+import '../video/video_call_agent.dart';
 
 /// AI Agent 服务响应类
 class AIAgentServiceResponse {
@@ -66,7 +68,10 @@ class ZegoAIAgentService {
   }
 
   /// 业务后台地址
-  String get _currentBaseUrl => ZegoKey.kBaseURL;
+  String get _currentBaseUrl => const String.fromEnvironment(
+        'ZEGO_QUICKSTART_SERVER_URL',
+        defaultValue: ZegoKey.kBaseURL,
+      );
 
   /// 随机生成的本地用户相关信息
   late final String _userId;
@@ -84,6 +89,11 @@ class ZegoAIAgentService {
   String? _agentRobotId;
   String? _agentStreamId;
   String? _agentInstanceId;
+  String? _videoPlayingStreamId;
+  Future<AIAgentServiceResponse>? _stoppingLegacyCall;
+  Future<void>? _destroyingEngine;
+  bool _hasRtcEngine = false;
+  int _legacyCallVersion = 0;
 
   /// 添加token缓存相关字段
   String? _cachedToken;
@@ -99,25 +109,53 @@ class ZegoAIAgentService {
   String? getAgentInstanceId() => _agentInstanceId;
   String getUserId() => _userId;
   String getRoomId() => _roomId;
+  String getUserStreamId() => _userStreamId;
 
-  Future<void> init() async {
+  // 旧页面可能已返回首页，等旧通话释放 RTC 后再启用新会话。
+  Future<void> get previousCallCleanup async {
+    await _stoppingLegacyCall;
+    await _destroyingEngine;
+    if (_hasRtcEngine) await uninit();
+  }
+
+  Future<void> init({bool video = false}) async {
+    if (video) _legacyCallVersion++;
+    await _destroyingEngine;
+
     /// 初始化ZegoExpressEngine
     await ZegoExpressEngine.createEngineWithProfile(
-      ZegoEngineProfile(ZegoKey.appId, ZegoScenario.HighQualityChatroom),
+      ZegoEngineProfile(
+        const int.fromEnvironment('ZEGO_QUICKSTART_APP_ID',
+            defaultValue: ZegoKey.appId),
+        video
+            ? ZegoScenario.StandardVideoCall
+            : ZegoScenario.HighQualityChatroom,
+      ),
     );
+    _hasRtcEngine = true;
 
     ZegoExpressEngine.onRecvExperimentalAPI = _onRecvExperimentalAPI;
     ZegoExpressEngine.onPlayerStateUpdate = _onPlayerStateUpdate;
-    ZegoExpressEngine.onRoomStreamUpdate = _onRoomStreamUpdate;
+    ZegoExpressEngine.onRoomStreamUpdate = video ? null : _onRoomStreamUpdate;
   }
 
-  Future<void> uninit() async {
+  Future<void> uninit() {
+    final destroying = _destroyingEngine;
+    if (destroying != null) return destroying;
+    if (!_hasRtcEngine) return Future.value();
+    final operation = _uninit().whenComplete(() => _destroyingEngine = null);
+    _destroyingEngine = operation;
+    return operation;
+  }
+
+  Future<void> _uninit() async {
     ZegoExpressEngine.onRecvExperimentalAPI = null;
     ZegoExpressEngine.onPlayerStateUpdate = null;
     ZegoExpressEngine.onRoomStreamUpdate = null;
 
     /// 销毁引擎
     await ZegoExpressEngine.destroyEngine();
+    _hasRtcEngine = false;
   }
 
   /// 获取Token
@@ -155,8 +193,153 @@ class ZegoAIAgentService {
     return _cachedToken ?? '';
   }
 
+  VideoCallAgent createVideoCall() => VideoCallAgent(_stopNamedAgentInstance);
+
+  Future<void> _stopNamedAgentInstance(String instanceId) async {
+    final response = await HttpUtil.post<Map<String, dynamic>>(
+      '$_currentBaseUrl/api/stop',
+      body: {'agent_instance_id': instanceId},
+      fromJson: (json) => json,
+    );
+    if (!response.isSuccess) {
+      debugPrint('停止 Agent 实例失败: ${response.code} ${response.message}');
+    }
+  }
+
+  Future<void> _releaseLateLegacyStart(HttpResponse<dynamic> response) async {
+    // 旧页面离开后，迟到的响应只能清理它自己的实例。
+    final data = response.data;
+    final instanceId =
+        data is Map<String, dynamic> ? data['agent_instance_id'] : null;
+    if (response.isSuccess && instanceId is String && instanceId.isNotEmpty) {
+      await _stopNamedAgentInstance(instanceId);
+    }
+  }
+
+  AIAgentServiceResponse get _cancelledLegacyCall =>
+      AIAgentServiceResponse.failure(
+        errorCode: -1,
+        errorMessage: '通话已取消',
+      );
+
+  Future<void> publishVideoCall(
+    VideoCallAgent call,
+    int previewId,
+    bool frontCamera,
+    VoidCallback onConnectionLost,
+  ) async {
+    final token = await Future.any<String>([
+      getToken().timeout(const Duration(seconds: 15)),
+      call.cancelled.then((_) => ''),
+    ]);
+    if (call.isCancelled) return;
+    if (token.isEmpty) {
+      throw const VideoCallStartError(-1, '获取 RTC Token 失败');
+    }
+
+    final engine = ZegoExpressEngine.instance;
+    ZegoExpressEngine.onRoomStateChanged = (roomId, reason, code, _) {
+      if (!call.isCancelled &&
+          roomId == _roomId &&
+          (reason == ZegoRoomStateChangedReason.ReconnectFailed ||
+              reason == ZegoRoomStateChangedReason.KickOut)) {
+        debugPrint('视频通话房间断开: $code');
+        onConnectionLost();
+      }
+    };
+    final result = await Future.any<ZegoRoomLoginResult?>([
+      engine
+          .loginRoom(
+            _roomId,
+            ZegoUser(_userId, _userId),
+            config: ZegoRoomConfig.defaultConfig()..token = token,
+          )
+          .timeout(const Duration(seconds: 15)),
+      call.cancelled.then((_) => null),
+    ]);
+    if (result == null || call.isCancelled) return;
+    if (result.errorCode != 0) {
+      throw VideoCallStartError(result.errorCode, '加入视频通话房间失败');
+    }
+
+    final published = Completer<int>();
+    ZegoExpressEngine.onPublisherStateUpdate = (streamId, state, code, _) {
+      if (streamId != _userStreamId || published.isCompleted) return;
+      if (code != 0 ||
+          (state == ZegoPublisherState.Publishing && call.markPublishing())) {
+        published.complete(code);
+      }
+    };
+    ZegoExpressEngine.onPublisherSendVideoFirstFrame = (channel) {
+      if (channel == ZegoPublishChannel.Main &&
+          !published.isCompleted &&
+          call.markFirstVideoFrame()) {
+        published.complete(0);
+      }
+    };
+    try {
+      await engine.muteMicrophone(false);
+      if (call.isCancelled) return;
+      await engine.startPublishingStream(_userStreamId);
+      if (call.isCancelled) return;
+      await engine.useFrontCamera(frontCamera);
+      if (call.isCancelled) return;
+      await engine.startPreview(canvas: ZegoCanvas.view(previewId));
+      if (call.isCancelled) return;
+      await engine.enableCamera(true);
+      final code = await Future.any<int>([
+        published.future.timeout(const Duration(seconds: 15), onTimeout: () {
+          throw const VideoCallStartError(-1, '音视频流发布或发送摄像头首帧超时');
+        }),
+        call.cancelled.then((_) => 0),
+      ]);
+      if (code != 0) throw VideoCallStartError(code, '发布音视频流失败');
+    } finally {
+      ZegoExpressEngine.onPublisherStateUpdate = null;
+      ZegoExpressEngine.onPublisherSendVideoFirstFrame = null;
+    }
+  }
+
+  Future<String?> startVideoCall(VideoCallAgent call) async {
+    final agent = await call.receiveStart(HttpUtil.post<Map<String, dynamic>>(
+      '$_currentBaseUrl/api/start-video',
+      body: {
+        'user_id': _userId,
+        'room_id': _roomId,
+        'user_stream_id': _userStreamId,
+      },
+      fromJson: (json) => json,
+    ));
+    if (agent == null || call.isCancelled) return null;
+
+    // 服务端可能先推流再返回响应，直接订阅返回的流 ID。
+    _videoPlayingStreamId = agent.streamId;
+    await _startPlayingStream(agent.streamId);
+    return agent.userId;
+  }
+
+  Future<void> stopVideoTransport(int? previewId) async {
+    ZegoExpressEngine.onRoomStateChanged = null;
+    final engine = ZegoExpressEngine.instance;
+    final playingStream = _videoPlayingStreamId;
+    _videoPlayingStreamId = null;
+    try {
+      await engine.stopPreview();
+      await engine.stopPublishingStream();
+      if (playingStream != null) await engine.stopPlayingStream(playingStream);
+      await engine.logoutRoom(_roomId);
+    } finally {
+      try {
+        if (previewId != null) await engine.destroyCanvasView(previewId);
+      } finally {
+        await uninit();
+      }
+    }
+  }
+
   /// 启动与AI智能体的语音会话
   Future<AIAgentServiceResponse> startAudioCall() async {
+    final version = ++_legacyCallVersion;
     debugPrint('开始启动AI会话...');
 
     /// 通知业务后台开始通话
@@ -169,6 +352,10 @@ class ZegoAIAgentService {
     };
     final response =
         await HttpUtil.post(url, body: requestData, fromJson: (json) => json);
+    if (version != _legacyCallVersion) {
+      unawaited(_releaseLateLegacyStart(response));
+      return _cancelledLegacyCall;
+    }
     if (!response.isSuccess) {
       debugPrint('通知业务后台开始通话失败: ${response.message}');
       return AIAgentServiceResponse.failure(
@@ -192,6 +379,7 @@ class ZegoAIAgentService {
 
     /// 获取Token
     final token = await getToken();
+    if (version != _legacyCallVersion) return _cancelledLegacyCall;
     if (token.isEmpty) {
       debugPrint('获取token失败，无法继续启动会话');
       return AIAgentServiceResponse.failure(
@@ -254,6 +442,7 @@ class ZegoAIAgentService {
         user,
         config: roomConfig,
       );
+      if (version != _legacyCallVersion) return _cancelledLegacyCall;
       if (0 != loginResult.errorCode && 1002001 != loginResult.errorCode) {
         debugPrint('登录房间失败，错误码: ${loginResult.errorCode}');
         return AIAgentServiceResponse.failure(
@@ -294,7 +483,10 @@ class ZegoAIAgentService {
   }
 
   /// 停止与AI智能体的语音会话
-  Future<AIAgentServiceResponse> stopAudioCall() async {
+  Future<AIAgentServiceResponse> stopAudioCall() =>
+      _stopLegacyCall(_stopAudioCall);
+
+  Future<AIAgentServiceResponse> _stopAudioCall() async {
     debugPrint('开始停止AI会话...');
 
     /// 通知业务后台停止通话
@@ -354,6 +546,7 @@ class ZegoAIAgentService {
   Future<AIAgentServiceResponse> startDigitalHuman(
     ZegoDigitalHumanStreamInfo streamInfo,
   ) async {
+    final version = ++_legacyCallVersion;
     debugPrint('开始启动数字人会话...');
 
     /// 通知业务后台开始数字人通话
@@ -368,6 +561,10 @@ class ZegoAIAgentService {
     };
     final response =
         await HttpUtil.post(url, body: requestData, fromJson: (json) => json);
+    if (version != _legacyCallVersion) {
+      unawaited(_releaseLateLegacyStart(response));
+      return _cancelledLegacyCall;
+    }
     if (!response.isSuccess) {
       debugPrint('通知业务后台开始数字人通话失败: ${response.message}');
       return AIAgentServiceResponse.failure(
@@ -393,6 +590,7 @@ class ZegoAIAgentService {
 
     /// 获取Token
     final token = await getToken();
+    if (version != _legacyCallVersion) return _cancelledLegacyCall;
     if (token.isEmpty) {
       debugPrint('获取token失败，无法继续启动数字人会话');
       return AIAgentServiceResponse.failure(
@@ -419,6 +617,7 @@ class ZegoAIAgentService {
         user,
         config: roomConfig,
       );
+      if (version != _legacyCallVersion) return _cancelledLegacyCall;
       if (0 != loginResult.errorCode && 1002001 != loginResult.errorCode) {
         debugPrint('登录房间失败，错误码: ${loginResult.errorCode}');
         return AIAgentServiceResponse.failure(
@@ -464,6 +663,7 @@ class ZegoAIAgentService {
   Future<AIAgentServiceResponse> startLiveDigitalHuman(
     ZegoDigitalHumanStreamInfo streamInfo,
   ) async {
+    final version = ++_legacyCallVersion;
     debugPrint('开始启动数字人播报...');
 
     /// 通知业务后台开始数字人播报（不传 user_id / user_stream_id，服务端自动生成）
@@ -476,6 +676,10 @@ class ZegoAIAgentService {
     };
     final response =
         await HttpUtil.post(url, body: requestData, fromJson: (json) => json);
+    if (version != _legacyCallVersion) {
+      unawaited(_releaseLateLegacyStart(response));
+      return _cancelledLegacyCall;
+    }
     if (!response.isSuccess) {
       debugPrint('通知业务后台开始数字人播报失败: ${response.message}');
       return AIAgentServiceResponse.failure(
@@ -501,6 +705,7 @@ class ZegoAIAgentService {
 
     /// 获取Token
     final token = await getToken();
+    if (version != _legacyCallVersion) return _cancelledLegacyCall;
     if (token.isEmpty) {
       debugPrint('获取token失败，无法继续启动数字人播报');
       return AIAgentServiceResponse.failure(
@@ -525,6 +730,7 @@ class ZegoAIAgentService {
         user,
         config: roomConfig,
       );
+      if (version != _legacyCallVersion) return _cancelledLegacyCall;
       if (0 != loginResult.errorCode && 1002001 != loginResult.errorCode) {
         debugPrint('登录房间失败，错误码: ${loginResult.errorCode}');
         return AIAgentServiceResponse.failure(
@@ -551,7 +757,21 @@ class ZegoAIAgentService {
   }
 
   /// 停止数字人会话
-  Future<AIAgentServiceResponse> stopDigitalHuman() async {
+  Future<AIAgentServiceResponse> stopDigitalHuman() =>
+      _stopLegacyCall(_stopDigitalHuman);
+
+  Future<AIAgentServiceResponse> _stopLegacyCall(
+    Future<AIAgentServiceResponse> Function() stop,
+  ) {
+    final stopping = _stoppingLegacyCall;
+    if (stopping != null) return stopping;
+    _legacyCallVersion++;
+    final operation = stop().whenComplete(() => _stoppingLegacyCall = null);
+    _stoppingLegacyCall = operation;
+    return operation;
+  }
+
+  Future<AIAgentServiceResponse> _stopDigitalHuman() async {
     debugPrint('开始停止数字人会话...');
 
     /// 清除视频canvas
@@ -716,17 +936,17 @@ class ZegoAIAgentService {
         ' extended data:$extendedData');
 
     if (updateType == ZegoUpdateType.Add) {
-      streamList.forEach((stream) async {
+      for (final stream in streamList) {
         if (_agentStreamId == stream.streamID) {
           _startPlayingStream(stream.streamID);
         }
-      });
+      }
     } else if (updateType == ZegoUpdateType.Delete) {
-      streamList.forEach((stream) async {
+      for (final stream in streamList) {
         if (_agentStreamId == stream.streamID) {
           ZegoExpressEngine.instance.stopPlayingStream(stream.streamID);
         }
-      });
+      }
     }
   }
 

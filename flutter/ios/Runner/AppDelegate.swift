@@ -1,3 +1,4 @@
+import AVFoundation
 import Flutter
 import UIKit
 
@@ -12,5 +13,17 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let camera = FlutterMethodChannel(
+      name: "quickstart/camera", binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    camera.setMethodCallHandler { call, result in
+      guard call.method == "positions" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      result([
+        "front": AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) != nil,
+        "back": AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) != nil,
+      ])
+    }
   }
 }

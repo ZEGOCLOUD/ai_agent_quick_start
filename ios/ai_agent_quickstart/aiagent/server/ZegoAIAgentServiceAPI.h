@@ -13,6 +13,8 @@
 #import "ZegoAIAgentAudioEventHandler.h"
 #import "ZegoAIAgentDigitalHumanEventHandler.h"
 
+@class UIView;
+
 NS_ASSUME_NONNULL_BEGIN
 
 /**
@@ -62,7 +64,7 @@ NS_ASSUME_NONNULL_BEGIN
  * 注册音频事件处理器
  * @param handler 音频事件处理器
  */
-- (void)registerAudioEventHandler:(id<ZegoAIAgentAudioEventHandler>)handler;
+- (void)registerAudioEventHandler:(nullable id<ZegoAIAgentAudioEventHandler>)handler;
 
 /**
  * 注册数字人事件处理器
@@ -75,6 +77,15 @@ NS_ASSUME_NONNULL_BEGIN
  * @return 房间ID
  */
 - (NSString *)getRoomId;
+
+- (NSString *)getUserStreamId;
+
+- (void)startVideoWithPreview:(UIView *)preview
+                  frontCamera:(BOOL)frontCamera
+                disconnected:(void (^)(void))disconnected
+                  completion:(void (^)(NSError * _Nullable error))completion;
+
+- (void)stopVideoWithCompletion:(void (^)(void))completion;
 
 /**
  * 开始与数字人聊天

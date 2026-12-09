@@ -30,5 +30,7 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>连接同一局域网内的 AI 通话服务。</string>
 </dict>
 </plist>

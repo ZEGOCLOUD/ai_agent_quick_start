@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		EF7D621ACADB440EBD0088A1 /* ZegoAIAgentVideoViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = EF7D621ACADB440EBD0088A3 /* ZegoAIAgentVideoViewController.m */; };
+		EF7D621ACADB440EBD0088A2 /* ZegoVideoCallAgent.m in Sources */ = {isa = PBXBuildFile; fileRef = EF7D621ACADB440EBD0088A5 /* ZegoVideoCallAgent.m */; };
 		410B350D2DA7CE0A00CFA563 /* AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = 410B350C2DA7CE0A00CFA563 /* AppDelegate.m */; };
 		410B35102DA7CE0A00CFA563 /* SceneDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = 410B350F2DA7CE0A00CFA563 /* SceneDelegate.m */; };
 		410B35162DA7CE0A00CFA563 /* Base in Resources */ = {isa = PBXBuildFile; fileRef = 410B35152DA7CE0A00CFA563 /* Base */; };
@@ -34,6 +36,10 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		EF7D621ACADB440EBD0088A3 /* ZegoAIAgentVideoViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ZegoAIAgentVideoViewController.m; sourceTree = "<group>"; };
+		EF7D621ACADB440EBD0088A4 /* ZegoAIAgentVideoViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZegoAIAgentVideoViewController.h; sourceTree = "<group>"; };
+		EF7D621ACADB440EBD0088A5 /* ZegoVideoCallAgent.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ZegoVideoCallAgent.m; sourceTree = "<group>"; };
+		EF7D621ACADB440EBD0088A6 /* ZegoVideoCallAgent.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZegoVideoCallAgent.h; sourceTree = "<group>"; };
 		410B35082DA7CE0A00CFA563 /* ai_agent_quickstart.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ai_agent_quickstart.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		410B350B2DA7CE0A00CFA563 /* AppDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegate.h; sourceTree = "<group>"; };
 		410B350C2DA7CE0A00CFA563 /* AppDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AppDelegate.m; sourceTree = "<group>"; };
@@ -99,6 +105,17 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		EF7D621ACADB440EBD0088A7 /* video */ = {
+			isa = PBXGroup;
+			children = (
+				EF7D621ACADB440EBD0088A4 /* ZegoAIAgentVideoViewController.h */,
+				EF7D621ACADB440EBD0088A3 /* ZegoAIAgentVideoViewController.m */,
+				EF7D621ACADB440EBD0088A6 /* ZegoVideoCallAgent.h */,
+				EF7D621ACADB440EBD0088A5 /* ZegoVideoCallAgent.m */,
+			);
+			path = video;
+			sourceTree = "<group>";
+		};
 		410B34FF2DA7CE0A00CFA563 = {
 			isa = PBXGroup;
 			children = (
@@ -213,6 +230,7 @@
 				41A863062DA7E51400B1A58B /* server */,
 				41A863112DA7E67800B1A58B /* audio */,
 				41868CB12E0D3A9B009F9692 /* digital_human */,
+				EF7D621ACADB440EBD0088A7 /* video */,
 			);
 			path = aiagent;
 			sourceTree = "<group>";
@@ -382,6 +400,8 @@
 				419158A22DB782ED009BAA71 /* ZegoAIAgentSubtitlesMessageDispatcher.m in Sources */,
 				419158A12DB782ED009BAA71 /* ZegoAIAgentSubtitlesDefines.m in Sources */,
 				41868CAA2E0D3A79009F9692 /* ZegoAIAgentHomeViewController.m in Sources */,
+				EF7D621ACADB440EBD0088A1 /* ZegoAIAgentVideoViewController.m in Sources */,
+				EF7D621ACADB440EBD0088A2 /* ZegoVideoCallAgent.m in Sources */,
 				410B350D2DA7CE0A00CFA563 /* AppDelegate.m in Sources */,
 				41CD42BC2DB0F87B008F13F4 /* ZegoAIServiceCommonResponse.m in Sources */,
 				419158A32DB782ED009BAA71 /* ZegoAIAgentSubtitlesMessageProtocol.m in Sources */,
@@ -547,7 +567,7 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ai_agent_quickstart/Info.plist;
-				INFOPLIST_KEY_NSCameraUsageDescription = "需要访问相机以使用数字人视频功能";
+				INFOPLIST_KEY_NSCameraUsageDescription = "需要访问摄像头，以便 AI 看见视频通话画面";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "需要访问麦克风以进行语音聊天";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
@@ -579,7 +599,7 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ai_agent_quickstart/Info.plist;
-				INFOPLIST_KEY_NSCameraUsageDescription = "需要访问相机以使用数字人视频功能";
+				INFOPLIST_KEY_NSCameraUsageDescription = "需要访问摄像头，以便 AI 看见视频通话画面";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "需要访问麦克风以进行语音聊天";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;

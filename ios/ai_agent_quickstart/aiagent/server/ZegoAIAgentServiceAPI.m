@@ -16,6 +16,7 @@
 #import "ZegoAIAgentSubtitlesMessageDispatcher.h"
 #import "ZegoAIGetTokenRequest.h"
 #import "ZegoAIGetTokenResponse.h"
+#import "../video/ZegoVideoCallAgent.h"
 
 typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
 
@@ -51,6 +52,12 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
 
 /// 数字人事件处理器
 @property (nonatomic, weak) id<ZegoAIAgentDigitalHumanEventHandler> digitalHumanEventHandler;
+@property (nonatomic, strong) ZegoVideoCallAgent *videoCall;
+@property (nonatomic, copy) void (^videoPublisherReady)(int errorCode);
+@property (nonatomic, copy) void (^videoDisconnected)(void);
+@property (nonatomic, strong) dispatch_group_t previousCallCleanup;
+@property (nonatomic) BOOL videoOwnsEngine;
+@property (nonatomic) NSUInteger legacyCallVersion;
 
 @end
 
@@ -63,7 +70,8 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         instance = [[ZegoAIAgentServiceAPI alloc] init];
-        instance.currentBaseURL = kBaseURL;
+        instance.previousCallCleanup = dispatch_group_create();
+        instance.currentBaseURL = NSProcessInfo.processInfo.environment[@"ZEGO_QUICKSTART_SERVER_URL"] ?: kBaseURL;
         
         // 随机生成的本地用户相关信息
         instance.userId = [self generateRandomIdWithPrefix:@"user_"];
@@ -99,6 +107,116 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
     return self.roomId;
 }
 
+- (NSString *)getUserStreamId {
+    return self.userStreamId;
+}
+
+- (void)startVideoWithPreview:(UIView *)preview
+                  frontCamera:(BOOL)frontCamera
+                disconnected:(void (^)(void))disconnected
+                  completion:(void (^)(NSError *))completion {
+    __weak typeof(self) weakSelf = self;
+    ZegoVideoCallAgent *call = [[ZegoVideoCallAgent alloc] initWithStop:^(NSString *instanceId) {
+        [weakSelf stopInstance:instanceId completion:^(ZegoAIServiceCommonResponse *response) {
+            if (!response.isSuccess) {
+                NSLog(@"停止视频通话实例失败: %ld %@", (long)response.code, response.message);
+            }
+        }];
+    }];
+    self.legacyCallVersion++;
+    self.videoCall = call;
+    self.videoDisconnected = disconnected;
+    self.agentUserId = nil;
+    // 上一个页面的异步停止可能尚未释放 RTC 引擎。
+    dispatch_group_notify(self.previousCallCleanup, dispatch_get_main_queue(), ^{
+        if (call.isCancelled) return;
+        // 有些场景退出房间时会保留引擎。视频通话需要用自己的场景创建引擎。
+        [self unInitZegoExpressEngineWithCompletion:^{
+            if (!call.isCancelled) {
+                [self connectVideoCall:call preview:preview frontCamera:frontCamera completion:completion];
+            }
+        }];
+    });
+}
+
+- (void)connectVideoCall:(ZegoVideoCallAgent *)call
+                preview:(UIView *)preview
+            frontCamera:(BOOL)frontCamera
+             completion:(void (^)(NSError *))completion {
+    __weak typeof(self) weakSelf = self;
+    self.videoOwnsEngine = YES;
+    [self initZegoExpressEngineWithScenario:ZegoScenarioStandardVideoCall];
+
+    [self loginRoomWhile:^BOOL{
+        return !call.isCancelled;
+    } completion:^(int errorCode, NSDictionary *extendedData) {
+        if (call.isCancelled) return;
+        if (errorCode != 0) {
+            NSString *message = extendedData[@"error"] ?: @"加入视频通话房间失败";
+            completion([NSError errorWithDomain:@"ZegoVideoCall" code:errorCode
+                                       userInfo:@{NSLocalizedDescriptionKey: message}]);
+            return;
+        }
+
+        self.videoPublisherReady = ^(int publishError) {
+            if (call.isCancelled) return;
+            if (publishError != 0) {
+                completion([NSError errorWithDomain:@"ZegoVideoCall" code:publishError
+                                           userInfo:@{NSLocalizedDescriptionKey: @"发布音视频流失败"}]);
+                return;
+            }
+            [weakSelf startCallAtPath:@"/api/start-video" completion:^(ZegoAIServiceCommonResponse *response) {
+                NSError *startError = nil;
+                NSString *streamId = [call receiveStart:response error:&startError];
+                __strong typeof(weakSelf) self = weakSelf;
+                if (self.videoCall != call) return;
+                if (streamId) {
+                    self.agentStreamId = streamId;
+                    self.agentUserId = call.agentUserId;
+                    // Agent 可能早于 HTTP 响应开始推流，直接订阅返回的流 ID。
+                    [self startPlayStream:streamId];
+                    completion(nil);
+                } else if (startError) {
+                    completion(startError);
+                }
+            }];
+        };
+        [self startPushlishStream];
+        ZegoCanvas *canvas = [[ZegoCanvas alloc] initWithView:preview];
+        canvas.viewMode = ZegoViewModeAspectFit;
+        ZegoExpressEngine *engine = ZegoExpressEngine.sharedEngine;
+        [engine useFrontCamera:frontCamera];
+        [engine startPreview:canvas];
+        [engine enableCamera:YES];
+
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (self.videoCall == call) [self completeVideoPublisher:-1];
+        });
+    }];
+}
+
+- (void)completeVideoPublisher:(int)errorCode {
+    void (^ready)(int) = self.videoPublisherReady;
+    self.videoPublisherReady = nil;
+    if (ready) ready(errorCode);
+}
+
+- (void)stopVideoWithCompletion:(void (^)(void))completion {
+    [self.videoCall cancel];
+    self.videoCall = nil;
+    self.videoDisconnected = nil;
+    self.videoPublisherReady = nil;
+    if (!self.videoOwnsEngine) {
+        completion();
+        return;
+    }
+    self.videoOwnsEngine = NO;
+    [ZegoExpressEngine.sharedEngine stopPreview];
+    [self unInitZegoExpressEngineWithCompletion:completion];
+    self.agentStreamId = nil;
+    self.agentUserId = nil;
+}
+
 - (void)registerAudioEventHandler:(id<ZegoAIAgentAudioEventHandler>)handler {
     self.audioEventHandler = handler;
 }
@@ -126,12 +244,13 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
 
 - (void)startDigitalHumanWithCompletion:(void (^)(BOOL success, NSInteger errorCode, NSString * _Nullable errorMessage, NSString * _Nullable digitalHumanEncodeConfig))completion {
     __weak typeof(self) weakSelf = self;
+    NSUInteger version = ++self.legacyCallVersion;
     self.shouldPublishLocalStream = YES;
 
     // 先创建Agent实例，传入新的参数
     [self doStartDigitalHumanWithDigitalHumanId:self.digitalHumanId configId:self.digitalHumanConfigId completion:^(ZegoAIServiceCommonResponse *response) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) { return; }
+        if (!strongSelf || ![strongSelf acceptLegacyStart:response version:version]) { return; }
         
         if (response.code != 0) {
             if (completion) {
@@ -171,7 +290,9 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
         [strongSelf enableCustomVideoRender];
         
         // 登录房间
-        [strongSelf loginRoom:^(int errorCode, NSDictionary *extendedData) {
+        [strongSelf loginRoomWhile:^BOOL{
+            return weakSelf.legacyCallVersion == version;
+        } completion:^(int errorCode, NSDictionary *extendedData) {
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) { return; }
             
@@ -200,12 +321,13 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
 
 - (void)startLiveDigitalHumanWithCompletion:(void (^)(BOOL success, NSInteger errorCode, NSString * _Nullable errorMessage, NSString * _Nullable digitalHumanEncodeConfig))completion {
     __weak typeof(self) weakSelf = self;
+    NSUInteger version = ++self.legacyCallVersion;
     self.shouldPublishLocalStream = NO;
 
     // 播报数字人只需要创建实例并进入RTC房间拉取智能体流
     [self doStartLiveDigitalHumanWithDigitalHumanId:self.digitalHumanId configId:self.digitalHumanConfigId completion:^(ZegoAIServiceCommonResponse *response) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) { return; }
+        if (!strongSelf || ![strongSelf acceptLegacyStart:response version:version]) { return; }
 
         if (response.code != 0) {
             if (completion) {
@@ -239,7 +361,9 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
         [strongSelf initZegoExpressEngine];
         [strongSelf enableCustomVideoRender];
 
-        [strongSelf loginRoom:^(int errorCode, NSDictionary *extendedData) {
+        [strongSelf loginRoomWhile:^BOOL{
+            return weakSelf.legacyCallVersion == version;
+        } completion:^(int errorCode, NSDictionary *extendedData) {
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) { return; }
 
@@ -259,34 +383,7 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
 }
 
 - (void)stopDigitalHumanWithCompletion:(void (^)(BOOL success, NSInteger errorCode, NSString * _Nullable errorMessage))completion {
-    __weak typeof(self) weakSelf = self;
-    
-    // 先停止聊天
-    [self doStopDigitalHumanWithCompletion:^(ZegoAIServiceCommonResponse *response) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) { return; }
-        
-        // 无论停止聊天是否成功，都释放RTC资源
-        [strongSelf unInitZegoExpressEngine];
-        
-        // 清空后台返回的agent instance数据
-        strongSelf.agentId = nil;
-        strongSelf.agentName = nil;
-        strongSelf.agentStreamId = nil;
-        strongSelf.agentInstanceId = nil;
-        strongSelf.agentUserId = nil;
-        strongSelf.shouldPublishLocalStream = NO;
-        
-        if (response.code == 0) {
-            if (completion) {
-                completion(YES, 0, nil);
-            }
-        } else {
-            if (completion) {
-                completion(NO, response.code, response.message ?: @"停止聊天失败");
-            }
-        }
-    }];
+    [self stopLegacyCallWithCompletion:completion];
 }
 
 - (void)stopLiveDigitalHumanWithCompletion:(void (^)(BOOL success, NSInteger errorCode, NSString * _Nullable errorMessage))completion {
@@ -296,12 +393,13 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
 
 - (void)startAudioWithCompletion:(void (^)(BOOL success, NSInteger errorCode, NSString * _Nullable errorMessage))completion {
     __weak typeof(self) weakSelf = self;
+    NSUInteger version = ++self.legacyCallVersion;
     self.shouldPublishLocalStream = YES;
     
     // 先创建Agent实例
     [self doStartAudioWithCompletion:^(ZegoAIServiceCommonResponse *response) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) { return; }
+        if (!strongSelf || ![strongSelf acceptLegacyStart:response version:version]) { return; }
         
         if (response.code != 0) {
             if (completion) {
@@ -334,7 +432,9 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
         [strongSelf initZegoExpressEngine];
         
         // 登录房间
-        [strongSelf loginRoom:^(int errorCode, NSDictionary *extendedData) {
+        [strongSelf loginRoomWhile:^BOOL{
+            return weakSelf.legacyCallVersion == version;
+        } completion:^(int errorCode, NSDictionary *extendedData) {
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) { return; }
             
@@ -361,15 +461,27 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
 }
 
 - (void)stopAudioWithCompletion:(void (^)(BOOL success, NSInteger errorCode, NSString * _Nullable errorMessage))completion {
+    [self stopLegacyCallWithCompletion:completion];
+}
+
+- (void)stopLegacyCallWithCompletion:(void (^)(BOOL, NSInteger, NSString *))completion {
     __weak typeof(self) weakSelf = self;
-    
+    self.legacyCallVersion++;
+    dispatch_group_t cleanup = self.previousCallCleanup;
+    dispatch_group_enter(cleanup);
+
     // 先停止聊天
-    [self doStopAudioWithCompletion:^(ZegoAIServiceCommonResponse *response) {
+    [self stopInstance:self.agentInstanceId completion:^(ZegoAIServiceCommonResponse *response) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) { return; }
+        if (!strongSelf) {
+            dispatch_group_leave(cleanup);
+            return;
+        }
         
         // 无论停止聊天是否成功，都释放RTC资源
-        [strongSelf unInitZegoExpressEngine];
+        [strongSelf unInitZegoExpressEngineWithCompletion:^{
+            dispatch_group_leave(cleanup);
+        }];
         
         // 清空后台返回的agent instance数据
         strongSelf.agentId = nil;
@@ -476,26 +588,25 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
     }];
 }
 
-- (void)doStopDigitalHumanWithCompletion:(void (^)(ZegoAIServiceCommonResponse *response))completion {
-    NSString *url = [NSString stringWithFormat:@"%@/api/stop", self.currentBaseURL];
-    
-    NSMutableDictionary *params = [NSMutableDictionary dictionary];
-    // 添加agent_instance_id参数
-    if (self.agentInstanceId) {
-        params[@"agent_instance_id"] = self.agentInstanceId;
-    }
-    
-    NSMutableURLRequest *urlRequest = [self createRequestWithURL:url params:params method:@"POST"];
-    
-    [self sendRequest:urlRequest completion:^(ZegoAIServiceCommonResponse *response) {
-        if (completion) {
-            completion(response);
-        }
-    }];
+- (void)doStartAudioWithCompletion:(void (^)(ZegoAIServiceCommonResponse *response))completion {
+    [self startCallAtPath:@"/api/start" completion:completion];
 }
 
-- (void)doStartAudioWithCompletion:(void (^)(ZegoAIServiceCommonResponse *response))completion {
-    NSString *url = [NSString stringWithFormat:@"%@/api/start", self.currentBaseURL];
+- (BOOL)acceptLegacyStart:(ZegoAIServiceCommonResponse *)response version:(NSUInteger)version {
+    if (version == self.legacyCallVersion) return YES;
+    // 旧页面离开后，迟到的响应只能清理它自己的实例。
+    NSDictionary *data = [response.data isKindOfClass:NSDictionary.class] ? response.data : nil;
+    NSString *instanceId = [data[@"agent_instance_id"] isKindOfClass:NSString.class] ? data[@"agent_instance_id"] : nil;
+    if (response.isSuccess && instanceId.length) {
+        [self stopInstance:instanceId completion:^(ZegoAIServiceCommonResponse *stop) {
+            if (!stop.isSuccess) NSLog(@"停止已退出通话的实例失败: %ld %@", (long)stop.code, stop.message);
+        }];
+    }
+    return NO;
+}
+
+- (void)startCallAtPath:(NSString *)path completion:(void (^)(ZegoAIServiceCommonResponse *))completion {
+    NSString *url = [self.currentBaseURL stringByAppendingString:path];
     
     NSMutableDictionary *params = [NSMutableDictionary dictionary];
     // 添加随机生成的参数
@@ -512,13 +623,13 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
     }];
 }
 
-- (void)doStopAudioWithCompletion:(void (^)(ZegoAIServiceCommonResponse *response))completion {
+- (void)stopInstance:(NSString *)instanceId completion:(void (^)(ZegoAIServiceCommonResponse *))completion {
     NSString *url = [NSString stringWithFormat:@"%@/api/stop", self.currentBaseURL];
     
     NSMutableDictionary *params = [NSMutableDictionary dictionary];
     // 添加agent_instance_id参数
-    if (self.agentInstanceId) {
-        params[@"agent_instance_id"] = self.agentInstanceId;
+    if (instanceId) {
+        params[@"agent_instance_id"] = instanceId;
     }
     
     NSMutableURLRequest *urlRequest = [self createRequestWithURL:url params:params method:@"POST"];
@@ -533,11 +644,17 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
 #pragma mark - RTC API Methods
 
 -(void)initZegoExpressEngine{
+    // 语音和数字人场景使用该场景以避免申请相机权限。
+    [self initZegoExpressEngineWithScenario:ZegoScenarioHighQualityChatroom];
+}
+
+- (void)initZegoExpressEngineWithScenario:(ZegoScenario)scenario {
     NSLog(@"开始初始化ZegoExpressEngine");
     
     ZegoEngineProfile* profile = [[ZegoEngineProfile alloc]init];
-    profile.appID = kZegoAppId;
-    profile.scenario = ZegoScenarioHighQualityChatroom; //设置该场景可以避免申请相机权限，接入方应按自己的业务场景设置具体值
+    NSString *appId = NSProcessInfo.processInfo.environment[@"ZEGO_QUICKSTART_APP_ID"];
+    profile.appID = appId.length ? (unsigned int)appId.longLongValue : kZegoAppId;
+    profile.scenario = scenario;
     
     ZegoEngineConfig* engineConfig = [[ZegoEngineConfig alloc] init];
     engineConfig.advancedConfig = @{
@@ -553,16 +670,19 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
     NSLog(@"ZegoExpressEngine创建成功");
 }
 
--(void)unInitZegoExpressEngine{
+- (void)unInitZegoExpressEngineWithCompletion:(void (^)(void))completion {
     NSLog(@"开始释放ZegoExpressEngine资源");
     
     if ([ZegoExpressEngine sharedEngine] == nil) {
         NSLog(@"ZegoExpressEngine实例不存在，无需释放");
+        if (completion) completion();
         return;
     }
     
     NSLog(@"停止播放流：streamID=%@", self.agentStreamId);
-    [[ZegoExpressEngine sharedEngine] stopPlayingStream:self.agentStreamId];
+    if (self.agentStreamId.length) {
+        [[ZegoExpressEngine sharedEngine] stopPlayingStream:self.agentStreamId];
+    }
     
     NSLog(@"停止推流");
     [[ZegoExpressEngine sharedEngine] stopPublishingStream];
@@ -581,6 +701,7 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
     NSLog(@"开始销毁引擎");
     [ZegoExpressEngine destroyEngine:^{
         NSLog(@"ZegoExpressEngine已成功销毁");
+        if (completion) completion();
     }];
 }
 
@@ -604,7 +725,7 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
                                                     channel:ZegoPublishChannelMain];
 }
 
--(void)loginRoom:(JoinRoomCallback)complete{
+- (void)loginRoomWhile:(BOOL (^)(void))active completion:(JoinRoomCallback)complete {
     NSLog(@"准备登录房间: roomID=%@, userID=%@", self.roomId, self.userId);
     
     /**下面用来做应答延迟优化的，需要集成对应版本的ZegoExpressEngine sdk，请联系即构同学**/
@@ -629,16 +750,18 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
     // 先获取token，然后再登录房间
     [self getTokenWithCompletion:^(ZegoAIGetTokenResponse *response) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) { return; }
+        if (!strongSelf || !active()) { return; }
         
         if (response.code != 0 || !response.token) {
             NSLog(@"获取token失败: code=%ld, message=%@", (long)response.code, response.message);
-            complete(-1, @{@"error": @"获取token失败"});
+            NSString *message = response.message.length ?
+                [@"获取 RTC Token 失败：" stringByAppendingString:response.message] : @"获取 RTC Token 失败";
+            complete(-1, @{@"error": message});
             return;
         }
         
         NSString *token = response.token;
-        NSLog(@"获取token成功: token=%@, userId=%@, expireTime=%f", token, response.userId, response.expireTime);
+        NSLog(@"获取token成功: userId=%@, expireTime=%f", response.userId, response.expireTime);
         
         ZegoRoomConfig* roomConfig = [[ZegoRoomConfig alloc] init];
         roomConfig.isUserStatusNotify = YES;
@@ -654,6 +777,7 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
                                              config:roomConfig
                                            callback:^(int errorCode, NSDictionary * _Nonnull extendedData) {
             __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf || !active()) { return; }
             NSLog(@"loginRoom 调用结果: code=%d, roomID=%@", errorCode, strongSelf.roomId);
             
             if (errorCode != 0 && errorCode != 1002001) {
@@ -713,6 +837,7 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
                 streamList:(NSArray<ZegoStream *> *)streamList
               extendedData:(nullable NSDictionary *)extendedData
                     roomID:(NSString *)roomID{
+    if (self.videoCall) return;
     NSLog(@"房间流更新: roomID=%@, 更新类型=%@, 流数量=%lu", roomID, updateType == ZegoUpdateTypeAdd ? @"新增" : @"移除", (unsigned long)streamList.count);
     
     if (updateType == ZegoUpdateTypeAdd) {
@@ -734,6 +859,34 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
             NSLog(@"检测到移除流: streamID=%@, 正在停止播放", item.streamID);
             [[ZegoExpressEngine sharedEngine] stopPlayingStream:item.streamID];
         }
+    }
+}
+
+- (void)onPublisherStateUpdate:(ZegoPublisherState)state
+                     errorCode:(int)errorCode
+                  extendedData:(NSDictionary *)extendedData
+                      streamID:(NSString *)streamID {
+    if (self.videoPublisherReady && [streamID isEqualToString:self.userStreamId] &&
+        (errorCode != 0 || (state == ZegoPublisherStatePublishing && [self.videoCall markPublishing]))) {
+        [self completeVideoPublisher:errorCode];
+    }
+}
+
+- (void)onPublisherSendVideoFirstFrame:(ZegoPublishChannel)channel {
+    if (channel == ZegoPublishChannelMain && self.videoPublisherReady &&
+        [self.videoCall markFirstVideoFrame]) {
+        [self completeVideoPublisher:0];
+    }
+}
+
+- (void)onRoomStateChanged:(ZegoRoomStateChangedReason)reason
+                 errorCode:(int)errorCode
+              extendedData:(NSDictionary *)extendedData
+                    roomID:(NSString *)roomID {
+    if ([roomID isEqualToString:self.roomId] && self.videoDisconnected &&
+        (reason == ZegoRoomStateChangedReasonReconnectFailed || reason == ZegoRoomStateChangedReasonKickOut)) {
+        NSLog(@"视频通话房间断开: %d", errorCode);
+        self.videoDisconnected();
     }
 }
 
@@ -806,11 +959,11 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
                                                             NSURLResponse * _Nullable response,
                                                             NSError * _Nullable error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            ZegoAIServiceCommonResponse *httpResponse = [[ZegoAIServiceCommonResponse alloc] init];
-            
             // 打印响应信息
             NSHTTPURLResponse *httpUrlResponse = (NSHTTPURLResponse *)response;
-            NSString *responseBody = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"";
+            BOOL containsToken = [request.URL.path isEqualToString:@"/api/zego-token"];
+            NSString *responseBody = containsToken ? @"[Token 响应已隐藏]" :
+                (data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"");
             NSLog(@"\n=== HTTP Response ===\nURL: %@\nStatus: %ld\nHeaders: %@\nBody: %@\n==================",
                   request.URL,
                   (long)httpUrlResponse.statusCode,
@@ -818,42 +971,18 @@ typedef void (^JoinRoomCallback)(int errorCode, NSDictionary *extendedData);
                   responseBody);
             
             if (error) {
+                ZegoAIServiceCommonResponse *httpResponse = [[ZegoAIServiceCommonResponse alloc] init];
                 httpResponse.code = -1;
-                httpResponse.message = @"网络请求失败";
+                httpResponse.message = [NSString stringWithFormat:@"网络请求失败：%@", error.localizedDescription];
                 if (completion) {
                     completion(httpResponse);
                 }
                 return;
             }
             
-            if (httpUrlResponse.statusCode != 200) {
-                httpResponse.code = httpUrlResponse.statusCode;
-                httpResponse.message = [NSString stringWithFormat:@"服务器错误: %ld", (long)httpUrlResponse.statusCode];
-                if (completion) {
-                    completion(httpResponse);
-                }
-                return;
-            }
-            
-            NSError *jsonError;
-            NSDictionary *dict = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonError];
-            if (jsonError) {
-                httpResponse.code = -2;
-                httpResponse.message = @"解析响应数据失败";
-                if (completion) {
-                    completion(httpResponse);
-                }
-                return;
-            }
-            
-            // 解析响应数据
-            httpResponse.code = [dict[@"code"] integerValue];
-            httpResponse.message = dict[@"message"];
-            httpResponse.requestId = dict[@"requestId"];
-            httpResponse.data = dict;
-
             if (completion) {
-                completion(httpResponse);
+                NSInteger status = httpUrlResponse.statusCode ?: -1;
+                completion([ZegoAIServiceCommonResponse responseWithHTTPStatus:status data:data]);
             }
         });
     }];

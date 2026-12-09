@@ -29,6 +29,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface ZegoAIAgentSubtitlesTableView : UITableView
 
 @property (nonatomic, strong) ZegoAIAgentSubtitlesColors *colors;
+@property (nonatomic) BOOL showsSpeakerNames;
 
 -(void)handleRecvAsrMessage:(ZegoAIAgentAudioSubtitlesMessage*)message;
 -(void)handleRecvLLMMessage:(ZegoAIAgentAudioSubtitlesMessage*)message;

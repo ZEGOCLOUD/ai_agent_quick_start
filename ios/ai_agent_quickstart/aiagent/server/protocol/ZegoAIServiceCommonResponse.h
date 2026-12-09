@@ -30,6 +30,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// 响应数据，可以是任何类型
 @property (nonatomic, strong, nullable) id data;
 
++ (instancetype)responseWithHTTPStatus:(NSInteger)status data:(nullable NSData *)data;
+
 /**
  * 判断响应是否成功
  * @return 如果状态码为0，返回YES；否则返回NO
@@ -66,4 +68,4 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
-NS_ASSUME_NONNULL_END 
+NS_ASSUME_NONNULL_END

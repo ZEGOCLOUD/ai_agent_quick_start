@@ -62,6 +62,11 @@
     // 点击手势响应方法，当前为空实现
 }
 
+- (NSString *)displayContent:(NSString *)content isMine:(BOOL)isMine {
+    if (!self.showsSpeakerNames) return content;
+    return [(isMine ? @"You: " : @"Agent: ") stringByAppendingString:content];
+}
+
 // 处理接收到的ASR(语音识别)文本，更新聊天信息
 -(void)handleRecvAsrMessage:(ZegoAIAgentAudioSubtitlesMessage*)message{
     int messageCommand =message.cmd;
@@ -81,7 +86,7 @@
             existAsrMsgModel =  [[ZegoAIAgentSubtitlesMessageModel alloc]init];
             existAsrMsgModel.seqId = messageSeqId;
             existAsrMsgModel.isMine = YES;  // 标记为用户自己的消息
-            existAsrMsgModel.content = messageContent;
+            existAsrMsgModel.content = [self displayContent:messageContent isMine:YES];
             existAsrMsgModel.round = messageRound;
             existAsrMsgModel.end_flag = messageEndFlag;
             existAsrMsgModel.message_id = messageId;
@@ -93,7 +98,7 @@
                 // 如果当前显示的item的seqId已经是最新的了，就不需要再更新文本内容
             }else{
                 // 更新现有消息的内容并刷新表格
-                existAsrMsgModel.content = messageContent;
+                existAsrMsgModel.content = [self displayContent:messageContent isMine:YES];
                 existAsrMsgModel.seqId = messageSeqId; // 更新seqId
                 [self reloadMessages]; // 刷新显示
             }
@@ -134,7 +139,7 @@
             ZegoAIAgentSubtitlesMessageModel* chatTableCellModel =  [[ZegoAIAgentSubtitlesMessageModel alloc]init];
             chatTableCellModel.seqId = messageSeqId;
             chatTableCellModel.isMine = NO;
-            chatTableCellModel.content = messageContent;
+            chatTableCellModel.content = [self displayContent:messageContent isMine:NO];
             chatTableCellModel.round = messageRound;
             chatTableCellModel.message_id = messageId;
             chatTableCellModel.end_flag = messageEndFlag;
@@ -179,7 +184,7 @@
                     ZegoAIAgentSubtitlesMessageModel* newMsgModel = [[ZegoAIAgentSubtitlesMessageModel alloc] init];
                     newMsgModel.seqId = messageSeqId;
                     newMsgModel.isMine = NO;
-                    newMsgModel.content = messageContent;
+                    newMsgModel.content = [self displayContent:messageContent isMine:NO];
                     newMsgModel.round = messageRound;
                     newMsgModel.message_id = messageId;
                     newMsgModel.end_flag = messageEndFlag;
@@ -224,7 +229,7 @@
             curUserChatMsgModel.isMine = NO;
             curUserChatMsgModel.end_flag = messageEndFlag;
             curUserChatMsgModel.messageTimeStamp = messageTimeStamp;
-            curUserChatMsgModel.content = totalContent;
+            curUserChatMsgModel.content = [self displayContent:totalContent isMine:NO];
             [self reloadMessages]; // 刷新显示
         }
     }

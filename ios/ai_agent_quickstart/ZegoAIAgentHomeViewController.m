@@ -8,6 +8,7 @@
 #import "ZegoAIAgentHomeViewController.h"
 #import "ZegoAIAgentAudioViewController.h"
 #import "ZegoAIAgentDigitalHumanViewController.h"
+#import "aiagent/video/ZegoAIAgentVideoViewController.h"
 #import <Masonry/Masonry.h>
 
 @interface ZegoAIAgentHomeViewController ()
@@ -38,7 +39,7 @@
     self.titleLabel.textAlignment = NSTextAlignmentCenter;
     [self.view addSubview:self.titleLabel];
     [self.titleLabel mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(self.view.mas_safeAreaLayoutGuideTop).offset(80);
+        make.top.equalTo(self.view.mas_safeAreaLayoutGuideTop).offset(46);
         make.centerX.equalTo(self.view);
     }];
     
@@ -68,7 +69,7 @@
     [self.audioCallButton addTarget:self action:@selector(audioCallButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.audioCallButton];
     [self.audioCallButton mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(self.subtitleLabel.mas_bottom).offset(100);
+        make.top.equalTo(self.subtitleLabel.mas_bottom).offset(40);
         make.centerX.equalTo(self.view);
         make.width.mas_equalTo(280);
         make.height.mas_equalTo(56);
@@ -88,7 +89,7 @@
     [self.digitalHumanButton addTarget:self action:@selector(digitalHumanButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.digitalHumanButton];
     [self.digitalHumanButton mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(self.audioCallButton.mas_bottom).offset(30);
+        make.top.equalTo(self.audioCallButton.mas_bottom).offset(12);
         make.centerX.equalTo(self.view);
         make.width.mas_equalTo(280);
         make.height.mas_equalTo(56);
@@ -108,12 +109,27 @@
     [self.liveDigitalHumanButton addTarget:self action:@selector(liveDigitalHumanButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.liveDigitalHumanButton];
     [self.liveDigitalHumanButton mas_makeConstraints:^(MASConstraintMaker *make) {
-        make.top.equalTo(self.digitalHumanButton.mas_bottom).offset(30);
+        make.top.equalTo(self.digitalHumanButton.mas_bottom).offset(12);
         make.centerX.equalTo(self.view);
         make.width.mas_equalTo(280);
         make.height.mas_equalTo(56);
     }];
     
+    UIButton *videoButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [videoButton setTitle:@"Start Video Call" forState:UIControlStateNormal];
+    [videoButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    videoButton.backgroundColor = [UIColor colorWithRed:.16 green:.38 blue:.85 alpha:1];
+    videoButton.titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightMedium];
+    videoButton.layer.cornerRadius = 12;
+    [videoButton addTarget:self action:@selector(videoCallButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:videoButton];
+    [videoButton mas_makeConstraints:^(MASConstraintMaker *make) {
+        make.top.equalTo(self.liveDigitalHumanButton.mas_bottom).offset(12);
+        make.centerX.equalTo(self.view);
+        make.width.mas_equalTo(280);
+        make.height.mas_equalTo(56);
+    }];
+
     // 底部说明文字
     UILabel *noteLabel = [[UILabel alloc] init];
     noteLabel.text = @"请确保已启动对应的后台服务";
@@ -148,6 +164,12 @@
     liveDigitalHumanVC.mode = ZegoAIAgentDigitalHumanModeLiveBroadcast;
     liveDigitalHumanVC.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:liveDigitalHumanVC animated:YES completion:nil];
+}
+
+- (void)videoCallButtonTapped {
+    ZegoAIAgentVideoViewController *video = [[ZegoAIAgentVideoViewController alloc] init];
+    video.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:video animated:YES completion:nil];
 }
 
 @end

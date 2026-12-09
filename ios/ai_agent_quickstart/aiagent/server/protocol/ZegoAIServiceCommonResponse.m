@@ -9,6 +9,30 @@
 
 @implementation ZegoAIServiceCommonResponse
 
++ (instancetype)responseWithHTTPStatus:(NSInteger)status data:(NSData *)data {
+    ZegoAIServiceCommonResponse *response = [self new];
+    id json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+    NSDictionary *dict = [json isKindOfClass:NSDictionary.class] ? json : nil;
+    NSNumber *code = [dict[@"code"] isKindOfClass:NSNumber.class] ? dict[@"code"] : nil;
+    NSInteger businessCode = code.integerValue;
+
+    if (status != 200 && businessCode == 0) {
+        response.code = status;
+        response.message = [NSString stringWithFormat:@"服务器错误: %ld", (long)status];
+    } else if (!code) {
+        response.code = -2;
+        response.message = @"解析响应数据失败";
+    } else {
+        // 解析响应数据
+        response.code = businessCode;
+        response.message = [dict[@"message"] isKindOfClass:NSString.class] ? dict[@"message"] : nil;
+        id requestId = dict[@"request_id"] ?: dict[@"requestId"];
+        response.requestId = [requestId isKindOfClass:NSString.class] ? requestId : nil;
+        response.data = dict;
+    }
+    return response;
+}
+
 - (BOOL)isSuccess {
     return self.code == 0;
 }

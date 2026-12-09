@@ -8,11 +8,23 @@
 
 ## 示例能力
 
-首页 `ZegoAIAgentHomePage` 提供三个入口：
+首页 `ZegoAIAgentHomePage` 提供以下入口：
 
 - **Start Audio Call**：与 AI 进行纯语音对话
 - **Start Digital Human Call**：与数字人进行视频对话（双向音视频）
 - **Start Digital Human Broadcast**：服务端主动下发 TTS 让数字人朗读（单向观看）
+- **Start Video Call**：与 AI 进行视频对话，AI 结合本机摄像头和语音回答。入口面向 iOS 和 Android。
+
+### 本地视频通话联调
+
+让手机和 Mac 连同一网络，使用调试包连接 Mac 的局域网地址。启动时可通过参数覆盖现有的本地配置：
+
+```bash
+flutter run --dart-define=ZEGO_QUICKSTART_APP_ID=<AppID> \
+  --dart-define=ZEGO_QUICKSTART_SERVER_URL=http://<Mac 局域网 IP>:3000
+```
+
+从首页选择 **Start Video Call**，允许摄像头和麦克风权限。iOS 真机连接 Mac 还需要允许本地网络访问。服务端须提供 `POST /api/start-video`，并使用支持图片输入的模型。验收步骤见 [视频通话需求](../docs/需求/视频通话.md)。
 
 ## 技术栈
 
@@ -27,7 +39,8 @@
 ```
 lib/
 ├── main.dart                 # 应用程序入口（注册麦克风权限 + 加载首页）
-├── home_page.dart            # 首页入口控制器（语音通话 / 数字人 / 播报数字人）
+├── home_page.dart            # 首页入口控制器
+├── video/                    # 视频通话界面及会话处理
 ├── local_strings.dart        # 多语言文案（占位字符串集中管理）
 ├── audio/                    # 音频相关模块
 │   ├── page.dart             # 音频对话主界面 ZegoAudioPage

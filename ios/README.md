@@ -6,15 +6,22 @@
 
 ZEGO 实时互动 AI Agent（下文简称"互动 AI"或"AI Agent"），通过接入 SDK 及服务端 API，即可快速实现用户与 AI（智能体）进行超低延迟的语音通话、数字人语音通话、播报数字人等互动能力。
 
-本示例演示 iOS 端如何接入 AI Agent，包含三个场景入口：
+本示例演示 iOS 端如何接入 AI Agent，包含以下场景：
 
 | 入口 | 类 | 说明 |
 | --- | --- | --- |
 | 语音通话 | `ZegoAIAgentAudioViewController` | 与 AI Agent 进行实时语音对话（双向语音） |
 | 数字人通话 | `ZegoAIAgentDigitalHumanViewController`（mode = Interactive） | 与数字人视频对话（双向音视频 + 数字人形象渲染） |
 | 播报数字人 | `ZegoAIAgentDigitalHumanViewController`（mode = LiveBroadcast） | 单向观看数字人播报，支持主动发送 TTS 文本 |
+| 视频通话 | `ZegoAIAgentVideoViewController` | 将本机摄像头画面和语音送给 AI，接收语音和字幕回答 |
 
 > ⚠️ 运行客户端前，请先部署并启动 [业务后台示例](https://github.com/ZEGOCLOUD/ai_agent_quick_start_server)，且**后台所用的 AppID 必须与客户端一致**。
+
+### 本地视频通话联调
+
+在 Xcode 的运行 Scheme 中设置环境变量 `ZEGO_QUICKSTART_APP_ID` 和 `ZEGO_QUICKSTART_SERVER_URL`。服务地址填 Mac 的局域网地址，iPhone 和 Mac 连同一网络。真机安装后也可以通过 `xcrun devicectl device process launch --environment-variables` 注入这两个变量。视频体验需要允许访问摄像头、麦克风和本地网络。
+
+从首页选择 **Start Video Call**。业务服务需要提供 `POST /api/start-video`，并使用支持图片输入的模型。验收步骤见 [视频通话需求](../docs/需求/视频通话.md)。
 
 ## 前提条件
 

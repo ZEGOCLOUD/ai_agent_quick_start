@@ -6,10 +6,12 @@ import 'model.dart';
 /// 字幕消息列表视图
 class ZegoSubtitlesView extends StatefulWidget {
   final ZegoSubtitlesViewModel model;
+  final bool showsSpeakerNames;
 
   const ZegoSubtitlesView({
     super.key,
     required this.model,
+    this.showsSpeakerNames = false,
   });
 
   @override
@@ -62,7 +64,9 @@ class ZegoSubtitlesViewState extends State<ZegoSubtitlesView> {
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Text(
-                    msg.content,
+                    widget.showsSpeakerNames
+                        ? '${isMine ? 'You' : 'Agent'}: ${msg.content}'
+                        : msg.content,
                     style: TextStyle(
                       color: isMine ? Colors.white : const Color(0xFF222222),
                       fontSize: 16,

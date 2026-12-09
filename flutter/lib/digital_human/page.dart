@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:zego_express_engine/zego_express_engine.dart';
 
 import '../local_strings.dart';
 import '../server/ai_agent_service.dart';
@@ -169,6 +168,7 @@ class _ZegoAIAgentDigitalHumanPageState
   Future<void> _startDigitalHumanChat() async {
     /// 检查权限
     final microphoneStatus = await Permission.microphone.request();
+    if (!mounted) return;
     if (!microphoneStatus.isGranted) {
       _showErrorMessage('需要麦克风权限才能进行语音交互');
       return;
@@ -179,6 +179,7 @@ class _ZegoAIAgentDigitalHumanPageState
 
     try {
       final response = await _aiAgentService.startDigitalHuman(streamInfo);
+      if (!mounted) return;
 
       if (response.success) {
         _digitalHumanEncodeConfigNotifier.value =
@@ -198,9 +199,10 @@ class _ZegoAIAgentDigitalHumanPageState
         }
       }
     } catch (e) {
+      if (!mounted) return;
       _showErrorMessage('启动数字人聊天失败: $e');
     } finally {
-      _isLoadingNotifier.value = false;
+      if (mounted) _isLoadingNotifier.value = false;
     }
   }
 

@@ -22,11 +22,10 @@ class HttpResponse<T> {
     Map<String, dynamic> json,
     T Function(Map<String, dynamic>) fromJson,
   ) {
-    debugPrint('解析响应数据: $json');
     return HttpResponse(
       code: json['code'] as int? ?? -1,
       message: json['message'] as String? ?? '未知错误',
-      requestId: json['requestId'] as String?,
+      requestId: (json['request_id'] ?? json['requestId']) as String?,
       data: fromJson(json),
     );
   }
@@ -51,8 +50,7 @@ class HttpUtil {
         headers: headers ?? {'Content-Type': 'application/json'},
       );
 
-      debugPrint(
-          'GET响应: statusCode=${response.statusCode}, body=${response.body}');
+      debugPrint('GET响应: statusCode=${response.statusCode}');
 
       if (response.statusCode != 200) {
         return HttpResponse.error(
@@ -105,6 +103,20 @@ class HttpUtil {
           'POST响应: statusCode=${response.statusCode}, body=${response.body}');
 
       if (response.statusCode != 200) {
+        try {
+          final json = jsonDecode(response.body);
+          if (json is Map<String, dynamic> &&
+              json['code'] is int &&
+              json['code'] != 0 &&
+              json['message'] is String) {
+            return HttpResponse.error(
+              json['message'] as String,
+              code: json['code'] as int,
+            );
+          }
+        } on FormatException catch (error) {
+          debugPrint('HTTP 错误响应格式异常: ${error.message}');
+        }
         return HttpResponse.error(
           '请求失败: statusCode=${response.statusCode}',
           code: response.statusCode,

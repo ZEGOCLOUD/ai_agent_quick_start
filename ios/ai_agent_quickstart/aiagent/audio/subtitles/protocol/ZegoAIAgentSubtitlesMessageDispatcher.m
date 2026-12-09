@@ -58,6 +58,11 @@
     }
 }
 
+- (void)resetAgentStatusForNewSession {
+    self.lastCmdSeq = -1;
+    self.chatSessionState = SubtitlesSessionState_UNINIT;
+}
+
 - (void)handleExpressExperimentalAPIContent:(NSString *)content {
     if (content == nil) {
          NSLog(@"parseExperimentalAPIContent content is nil");
